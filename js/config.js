@@ -4,7 +4,7 @@
   const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
   const OUTPUT_FILENAME = 'hasil_ekstraksi.xlsx';
 
-  const SECTOR_PREFIX_REGEX = /\b([1-9])(21|22|31|32|51|52)\d{4}\b/;
+  const SECTOR_PREFIX_REGEX = /\b([1-9])(21|22|31|32|51|52)\d{4}m?\b/i;
   const SUPPORTED_SECTOR_PREFIXES = ['1', '2', '3', '4', '7'];
 
   const SECTOR_NAMES = {
@@ -215,10 +215,12 @@
     ],
     'Jumlah laba (rugi)': [
       'jumlah laba (rugi)',
-      'jumlah laba (rugi) dari operasi yang dilanjutkan',
+      'laba (rugi) tahun berjalan',
+      'laba (rugi) periode berjalan',
       'laba tahun berjalan',
       'rugi tahun berjalan',
-      'laba periode berjalan'
+      'laba periode berjalan',
+      'rugi periode berjalan'
     ],
     'Laba (rugi) yang dapat diatribusikan ke entitas induk': [
       'laba (rugi) yang dapat diatribusikan ke entitas induk',
@@ -268,6 +270,31 @@
       'penurunan bersih kas'
     ]
   };
+
+  const EPS_CONTINUING_LABELS = [
+    'laba (rugi) per saham dasar dari operasi yang dilanjutkan',
+    'laba per saham dasar dari operasi yang dilanjutkan',
+    'rugi per saham dasar dari operasi yang dilanjutkan',
+    'laba (rugi) per saham dasar yang diatribusikan kepada pemilik entitas induk dari operasi yang dilanjutkan',
+    'laba per saham dasar yang diatribusikan kepada pemilik entitas induk dari operasi yang dilanjutkan',
+    'basic earnings (loss) per share from continuing operations'
+  ];
+
+  const EPS_DISCONTINUED_LABELS = [
+    'laba (rugi) per saham dasar dari operasi yang dihentikan',
+    'laba per saham dasar dari operasi yang dihentikan',
+    'rugi per saham dasar dari operasi yang dihentikan',
+    'laba (rugi) per saham dasar yang diatribusikan kepada pemilik entitas induk dari operasi yang dihentikan',
+    'laba per saham dasar yang diatribusikan kepada pemilik entitas induk dari operasi yang dihentikan',
+    'basic earnings (loss) per share from discontinued operations'
+  ];
+
+  const DISCONTINUED_OPS_PROFIT_LABELS = [
+    'laba (rugi) dari operasi yang dihentikan',
+    'laba dari operasi yang dihentikan',
+    'rugi dari operasi yang dihentikan',
+    'jumlah laba (rugi) dari operasi yang dihentikan'
+  ];
 
   const FINANCIAL_REVENUE_TAXONOMY = {
     banking: [
@@ -554,6 +581,9 @@
     BALANCE_SHEET_MAPPING,
     INCOME_STATEMENT_MAPPING,
     CASH_FLOW_MAPPING,
+    EPS_CONTINUING_LABELS,
+    EPS_DISCONTINUED_LABELS,
+    DISCONTINUED_OPS_PROFIT_LABELS,
     FINANCIAL_REVENUE_TAXONOMY,
     MULTIFINANCE_PREFIXES,
     SECURITIES_GROUPS,

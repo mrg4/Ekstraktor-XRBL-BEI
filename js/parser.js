@@ -141,9 +141,24 @@
     return parts[1] ? parts[1].replace(/0+$/, '').length : 0;
   }
 
-  function getSheetRows(wb, sheetName, xlsxLib) {
-    if (!sheetName || !wb.Sheets[sheetName]) return [];
-    return xlsxLib.utils.sheet_to_json(wb.Sheets[sheetName], {
+  function normalizeSheetName(name) {
+    return String(name ?? '').trim().toLowerCase().replace(/m$/i, '');
+  }
+
+  function getSheetRows(wb, sheetName, xlsxLib, sheetMap) {
+    if (!sheetName) return [];
+    const direct = wb.Sheets[sheetName];
+    if (direct) {
+      return xlsxLib.utils.sheet_to_json(direct, {
+        header: 1,
+        raw: true,
+        defval: null
+      });
+    }
+    const norm = normalizeSheetName(sheetName);
+    const resolved = sheetMap ? sheetMap.get(norm) : null;
+    if (!resolved || !wb.Sheets[resolved]) return [];
+    return xlsxLib.utils.sheet_to_json(wb.Sheets[resolved], {
       header: 1,
       raw: true,
       defval: null
@@ -151,21 +166,25 @@
   }
 
   function findSheetsByCode(sheetNames, code) {
-    return sheetNames.filter((name) => String(name).includes(code));
+    const normCode = normalizeSheetName(code);
+    return sheetNames.filter((name) => normalizeSheetName(name).includes(normCode));
   }
 
   function getFirstSheetByCode(sheetNames, code) {
+    const normCode = normalizeSheetName(code);
     for (let i = 0; i < sheetNames.length; i++) {
-      if (String(sheetNames[i]).includes(code)) return sheetNames[i];
+      if (normalizeSheetName(sheetNames[i]).includes(normCode)) return sheetNames[i];
     }
     return null;
   }
 
   function getIdentitySheets(sheetNames) {
+    const normTargets = C.IDENTITY_SHEET_NAMES.map((n) => normalizeSheetName(n));
     const out = [];
     for (let i = 0; i < sheetNames.length; i++) {
       const name = sheetNames[i];
-      if (C.IDENTITY_SHEET_NAMES.includes(String(name).trim().toLowerCase())) {
+      const norm = normalizeSheetName(name);
+      if (normTargets.includes(norm) || norm.includes('1000000')) {
         out.push(name);
       }
     }
@@ -177,7 +196,8 @@
 
   function detectSectorPrefix(sheetNames) {
     for (let i = 0; i < sheetNames.length; i++) {
-      const match = String(sheetNames[i]).match(C.SECTOR_PREFIX_REGEX);
+      const norm = normalizeSheetName(sheetNames[i]);
+      const match = norm.match(C.SECTOR_PREFIX_REGEX);
       if (match) return match[1];
     }
     return '1';
@@ -374,26 +394,27 @@
     }
 
     for (let i = 0; i < sheetNames.length; i++) {
-      const name = String(sheetNames[i]);
-      if (name.includes('311000') || name.includes('321000')) {
-        const rows = getRows(name);
+      const rawName = String(sheetNames[i]);
+      const normName = normalizeSheetName(rawName);
+      if (normName.includes('311000') || normName.includes('321000')) {
+        const rows = getRows(rawName);
         const { textCount, numericCount } = countPopulatedRows(rows);
         if (numericCount > numFunc || (numericCount === numFunc && textCount > countFunc)) {
           numFunc = numericCount;
           countFunc = textCount;
-          isSheetFunc = name;
+          isSheetFunc = rawName;
         }
-      } else if (name.includes('312000') || name.includes('322000')) {
-        const rows = getRows(name);
+      } else if (normName.includes('312000') || normName.includes('322000')) {
+        const rows = getRows(rawName);
         const { textCount, numericCount } = countPopulatedRows(rows);
         if (numericCount > numNat || (numericCount === numNat && textCount > countNat)) {
           numNat = numericCount;
           countNat = textCount;
-          isSheetNat = name;
+          isSheetNat = rawName;
         }
       }
-      if (name.includes('410000') && !name.toUpperCase().endsWith('PY') && !eqSheet) {
-        eqSheet = name;
+      if (normName.includes('410000') && !normName.endsWith('py') && !eqSheet) {
+        eqSheet = rawName;
       }
     }
 
@@ -411,7 +432,12 @@
       if (!Array.isArray(row)) continue;
       for (let c = 0; c < row.length; c++) {
         const t = normalizeText(row[c]);
-        if (t.includes('prioryearduration') || t.includes('prioryearinstant')) {
+        if (
+          t.includes('prioryearduration') ||
+          t.includes('prioryearinstant') ||
+          t.includes('prioryeartodate') ||
+          t.includes('priorinterim')
+        ) {
           return c;
         }
       }
@@ -464,7 +490,17 @@
     ) {
       return false;
     }
-    if (outputKey === 'Jumlah laba (rugi)' && normalizedText.includes('sebelum pajak')) return false;
+    if (
+      outputKey === 'Jumlah laba (rugi)' &&
+      (normalizedText.includes('sebelum pajak') ||
+        normalizedText.includes('operasi yang dilanjutkan') ||
+        normalizedText.includes('operasi yang dihentikan') ||
+        normalizedText.includes('komprehensif') ||
+        normalizedText.includes('diatribusikan') ||
+        normalizedText.includes('per saham'))
+    ) {
+      return false;
+    }
     if (target.startsWith('utang') && normalizedText.startsWith('piutang')) return false;
     if (target.includes('selisih kurs') && normalizedText.includes('penjabaran')) return false;
     if (outputKey === 'Utang obligasi' && normalizedText.includes('jatuh tempo')) return false;
@@ -475,7 +511,15 @@
       return false;
     }
     if (outputKey === C.SHARES_KEY && normalizedText.includes('modal saham')) return false;
-    if (outputKey === C.EPS_KEY && !normalizedText.includes('saham')) return false;
+    if (
+      outputKey === C.EPS_KEY &&
+      (!normalizedText.includes('saham') ||
+        normalizedText.includes('dilusian') ||
+        normalizedText.includes('diluted') ||
+        normalizedText.includes('operasi yang dihentikan'))
+    ) {
+      return false;
+    }
     if (
       outputKey === C.PROFIT_PARENT_KEY &&
       (normalizedText.includes('per saham') ||
@@ -519,8 +563,27 @@
       return false;
     }
     if (target.includes('selisih kurs') && normalizedText.includes('penjabaran')) return false;
+    if (
+      outputKey === 'Jumlah laba (rugi)' &&
+      (normalizedText.includes('sebelum pajak') ||
+        normalizedText.includes('operasi yang dilanjutkan') ||
+        normalizedText.includes('operasi yang dihentikan') ||
+        normalizedText.includes('komprehensif') ||
+        normalizedText.includes('diatribusikan') ||
+        normalizedText.includes('per saham'))
+    ) {
+      return false;
+    }
     if (outputKey === C.SHARES_KEY && normalizedText.includes('modal saham')) return false;
-    if (outputKey === C.EPS_KEY && !normalizedText.includes('saham')) return false;
+    if (
+      outputKey === C.EPS_KEY &&
+      (!normalizedText.includes('saham') ||
+        normalizedText.includes('dilusian') ||
+        normalizedText.includes('diluted') ||
+        normalizedText.includes('operasi yang dihentikan'))
+    ) {
+      return false;
+    }
     if (
       outputKey === C.PROFIT_PARENT_KEY &&
       (normalizedText.includes('per saham') ||
@@ -744,7 +807,7 @@
     return null;
   }
 
-  function extractExactMetricFromSheet(rows, labels, explicitValueCol) {
+  function extractExactMetricWithRaw(rows, labels, explicitValueCol) {
     const normLabels = labels.map((l) => normalizeText(l));
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
@@ -754,11 +817,40 @@
         if (typeof cell !== 'string') continue;
         const text = normalizeText(cell);
         if (!normLabels.includes(text)) continue;
-        const { value } = readNumericAtCell(row, c, explicitValueCol);
-        if (value !== null) return value;
+        const { value, raw } = readNumericAtCell(row, c, explicitValueCol);
+        if (value !== null) return { value, raw, label: text };
       }
     }
-    return null;
+    return { value: null, raw: null, label: null };
+  }
+
+  function extractExactMetricFromSheet(rows, labels, explicitValueCol) {
+    return extractExactMetricWithRaw(rows, labels, explicitValueCol).value;
+  }
+
+  function extractEpsComponent(rows, labels, requiredKeyword) {
+    const exact = extractExactMetricWithRaw(rows, labels, null);
+    if (exact.value !== null) return exact;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (!Array.isArray(row)) continue;
+      for (let c = 0; c < row.length; c++) {
+        const cell = row[c];
+        if (typeof cell !== 'string') continue;
+        const text = normalizeText(cell);
+        if (!text) continue;
+        if (
+          text.includes('per saham dasar') &&
+          text.includes(requiredKeyword) &&
+          !text.includes('dilusian') &&
+          !text.includes('diluted')
+        ) {
+          const { value, raw } = readNumericAtCell(row, c, null);
+          if (value !== null) return { value, raw, label: text };
+        }
+      }
+    }
+    return { value: null, raw: null, label: null };
   }
 
   function extractOmniSectorRevenueFromRows(rows, sectorPrefix, explicitValueCol) {
@@ -770,12 +862,18 @@
     ];
 
     if (sectorPrefix === '4') {
-      const bankVal = extractExactMetricFromSheet(rows, C.FINANCIAL_REVENUE_TAXONOMY.banking, explicitValueCol);
+      const bankExact = extractExactMetricWithRaw(rows, C.FINANCIAL_REVENUE_TAXONOMY.banking, explicitValueCol);
       const shariaVal = extractExactMetricFromSheet(rows, C.FINANCIAL_REVENUE_TAXONOMY.sharia, explicitValueCol);
       const bankHit =
-        bankVal !== null ? bankVal : findFirstValueByLabels(rows, C.FINANCIAL_REVENUE_TAXONOMY.banking, explicitValueCol, false);
-      const shariaHit =
-        shariaVal !== null ? shariaVal : findFirstValueByLabels(rows, C.FINANCIAL_REVENUE_TAXONOMY.sharia, explicitValueCol, false);
+        bankExact.value !== null
+          ? bankExact.value
+          : findFirstValueByLabels(rows, C.FINANCIAL_REVENUE_TAXONOMY.banking, explicitValueCol, false);
+      const bankAlreadyCombined = Boolean(bankExact.label && bankExact.label.includes('syariah'));
+      const shariaHit = bankAlreadyCombined
+        ? null
+        : shariaVal !== null
+          ? shariaVal
+          : findFirstValueByLabels(rows, C.FINANCIAL_REVENUE_TAXONOMY.sharia, explicitValueCol, false);
 
       const insVal =
         extractExactMetricFromSheet(rows, C.FINANCIAL_REVENUE_TAXONOMY.insurance, explicitValueCol) ??
@@ -822,6 +920,14 @@
       }
       if (insInvVal !== null) {
         return { value: insInvVal, note: 'pendapatan investasi' };
+      }
+      const finOpFallback = extractExactMetricFromSheet(
+        rows,
+        ['jumlah pendapatan operasional', 'pendapatan operasional', 'pendapatan usaha'],
+        explicitValueCol
+      );
+      if (finOpFallback !== null) {
+        return { value: finOpFallback, note: 'pendapatan operasional (proxy sektor keuangan)' };
       }
       return { value: null, note: null };
     }
@@ -1203,7 +1309,7 @@
     };
   }
 
-  function runValidations(rawMetrics, danaSyirkah, sectorPrefix, isSupportedSector) {
+  function runValidations(rawMetrics, danaSyirkah, sectorPrefix, isSupportedSector, discontinuedOps) {
     const issues = [];
     const warnings = [];
     const info = [];
@@ -1269,10 +1375,14 @@
     const labaSblm = rawMetrics['Jumlah laba (rugi) sebelum pajak penghasilan'];
     const pajak = rawMetrics['Pendapatan (beban) pajak'];
     if (laba !== null && labaSblm !== null && pajak !== null) {
+      const disc = typeof discontinuedOps === 'number' && Number.isFinite(discontinuedOps) ? discontinuedOps : 0;
       const d1 = Math.abs(laba - (labaSblm + pajak));
       const d2 = Math.abs(laba - (labaSblm - pajak));
-      if (Math.min(d1, d2) > tol) {
-        issues.push(`GAGAL (selisih subtotal Laba Bersih: ${formatIdNumber(Math.min(d1, d2), 2)})`);
+      const d3 = Math.abs(laba - (labaSblm + pajak + disc));
+      const d4 = Math.abs(laba - (labaSblm - pajak + disc));
+      const minDiff = Math.min(d1, d2, d3, d4);
+      if (minDiff > tol) {
+        issues.push(`GAGAL (selisih subtotal Laba Bersih: ${formatIdNumber(minDiff, 2)})`);
       }
     }
 
@@ -1385,14 +1495,27 @@
   }
 
   function extractWorkbook(wb, filename, xlsxLib) {
+    const sheetNames = wb.SheetNames || [];
+    const normalizedSheetMap = new Map();
+    for (let i = 0; i < sheetNames.length; i++) {
+      const rawName = sheetNames[i];
+      const normName = normalizeSheetName(rawName);
+      if (!normalizedSheetMap.has(normName)) {
+        normalizedSheetMap.set(normName, rawName);
+      }
+    }
+
     const rowCache = new Map();
     const getRows = (name) => {
       if (!name) return [];
-      if (!rowCache.has(name)) rowCache.set(name, getSheetRows(wb, name, xlsxLib));
-      return rowCache.get(name);
+      const cacheKey = wb.Sheets[name] ? name : normalizedSheetMap.get(normalizeSheetName(name));
+      if (!cacheKey) return [];
+      if (!rowCache.has(cacheKey)) {
+        rowCache.set(cacheKey, getSheetRows(wb, cacheKey, xlsxLib, normalizedSheetMap));
+      }
+      return rowCache.get(cacheKey);
     };
 
-    const sheetNames = wb.SheetNames || [];
     const detectedPrefix = detectSectorPrefix(sheetNames);
     const isSupportedSector = C.SUPPORTED_SECTOR_PREFIXES.includes(detectedPrefix);
     const sectorPrefix = isSupportedSector ? detectedPrefix : '1';
@@ -1404,10 +1527,13 @@
     const isDetect = detectActiveIncomeStatement(sheetNames, getRows);
 
     // Strictly scope Income Statement extraction to IS sheet codes (never Balance Sheet / Equity).
-    const isCodeCandidates = isDetect.activeIsSheet
-      ? [isDetect.activeIsSheet, ...routing.is.filter((c) => !isDetect.activeIsSheet.includes(c))]
+    const activeIsNorm = isDetect.activeIsSheet ? normalizeSheetName(isDetect.activeIsSheet) : null;
+    const isCodeCandidates = activeIsNorm
+      ? [activeIsNorm, ...routing.is.filter((c) => !activeIsNorm.includes(normalizeSheetName(c)))]
       : routing.is;
-    const isCodes = isCodeCandidates.filter((c) => /(311000|321000|312000|322000)/.test(String(c)));
+    const isCodes = isCodeCandidates.filter((c) =>
+      /(311000|321000|312000|322000)/.test(normalizeSheetName(c))
+    );
 
     const rawTracker = {};
     const bsMetrics = extractMetricsFromRoutedSheets(
@@ -1583,8 +1709,41 @@
       rawMetrics[C.GROSS_PROFIT_KEY] = null;
     }
 
+    // Prioritize exact total 'Jumlah laba (rugi)' row over any earlier subtotal/variant.
+    for (let i = 0; i < isSheetCandidates.length; i++) {
+      const exactTotalProfit = extractExactMetricFromSheet(
+        getRows(isSheetCandidates[i]),
+        ['jumlah laba (rugi)'],
+        null
+      );
+      if (exactTotalProfit !== null) {
+        rawMetrics['Jumlah laba (rugi)'] = exactTotalProfit;
+        break;
+      }
+    }
+
+    // Extract discontinued operations profit/loss if present for net-income subtotal reconciliation.
+    let discontinuedOpsProfit = null;
+    for (let i = 0; i < isSheetCandidates.length; i++) {
+      const discVal = extractExactMetricFromSheet(
+        getRows(isSheetCandidates[i]),
+        C.DISCONTINUED_OPS_PROFIT_LABELS,
+        null
+      );
+      if (discVal !== null) {
+        discontinuedOpsProfit = discVal;
+        break;
+      }
+    }
+
     // Run accounting identity & subtotal validations on raw pre-normalized values.
-    const validation = runValidations(rawMetrics, danaSyirkah, detectedPrefix, isSupportedSector);
+    const validation = runValidations(
+      rawMetrics,
+      danaSyirkah,
+      detectedPrefix,
+      isSupportedSector,
+      discontinuedOpsProfit
+    );
 
     // Apply ABS sign convention on CapEx and Dividend outflow metrics.
     for (let i = 0; i < C.ABS_POSITIVE_METRICS.length; i++) {
@@ -1599,24 +1758,62 @@
     // EPS scaling sanity check & estimated share count fallback.
     // Convert unit-scaled EPS (e.g. TLKM 4.39e-8 on billions sheet -> 43.9) BEFORE rounding.
     // Preserve genuinely small USD decimals (e.g. 0.015 on thousands sheet).
-    const rawEpsDecimals = countDecimalPlaces(rawTracker[C.EPS_KEY] ?? rawMetrics[C.EPS_KEY]);
-    let effectiveEpsDecimals = rawEpsDecimals;
+    // Include discontinued operations EPS in effectiveEPS when estimating implied shares (Y3).
+    let epsContinuingHit = { value: null, raw: null, label: null };
+    let epsDiscontinuedHit = { value: null, raw: null, label: null };
+    for (let i = 0; i < isSheetCandidates.length; i++) {
+      const candidateRows = getRows(isSheetCandidates[i]);
+      if (epsContinuingHit.value === null) {
+        epsContinuingHit = extractEpsComponent(candidateRows, C.EPS_CONTINUING_LABELS, 'dilanjutkan');
+      }
+      if (epsDiscontinuedHit.value === null) {
+        epsDiscontinuedHit = extractEpsComponent(candidateRows, C.EPS_DISCONTINUED_LABELS, 'dihentikan');
+      }
+      if (epsContinuingHit.value !== null && epsDiscontinuedHit.value !== null) break;
+    }
+
     let eps = rawMetrics[C.EPS_KEY];
+    let epsContinuing = epsContinuingHit.value !== null ? epsContinuingHit.value : eps;
+    const epsContinuingRaw =
+      epsContinuingHit.value !== null
+        ? epsContinuingHit.raw
+        : (rawTracker[C.EPS_KEY] ?? rawMetrics[C.EPS_KEY]);
+    let epsDiscontinued = epsDiscontinuedHit.value !== null ? epsDiscontinuedHit.value : 0;
+    const epsDiscontinuedRaw = epsDiscontinuedHit.value !== null ? epsDiscontinuedHit.raw : null;
+
+    let effectiveEps =
+      typeof epsContinuing === 'number'
+        ? epsContinuing + (typeof epsDiscontinued === 'number' ? epsDiscontinued : 0)
+        : epsDiscontinuedHit.value !== null
+          ? epsDiscontinuedHit.value
+          : null;
+
+    const rawContDecimals = countDecimalPlaces(epsContinuingRaw);
+    const rawDiscDecimals = epsDiscontinuedRaw !== null ? countDecimalPlaces(epsDiscontinuedRaw) : 0;
+    let effectiveEpsDecimals =
+      epsDiscontinuedRaw !== null && epsDiscontinued !== 0
+        ? Math.max(rawContDecimals, rawDiscDecimals)
+        : rawContDecimals;
+
     const labaInduk = rawMetrics[C.PROFIT_PARENT_KEY];
     const isUsd =
       String(dei.mataUang || '').toUpperCase().includes('USD') ||
       String(dei.mataUang || '').toUpperCase().includes('DOLLAR');
     let epsScaledByMultiplier = false;
+    const scalingRefEps = typeof effectiveEps === 'number' && effectiveEps !== 0 ? effectiveEps : eps;
 
-    if (typeof eps === 'number' && eps !== 0 && dei.multiplier > 1) {
+    if (typeof scalingRefEps === 'number' && scalingRefEps !== 0 && dei.multiplier > 1) {
       const inBand = (x) => x >= 100_000_000 && x <= 3_000_000_000_000;
       if (typeof labaInduk === 'number' && labaInduk !== 0) {
-        const impliedShares = Math.abs((labaInduk * dei.multiplier) / eps);
+        const impliedShares = Math.abs((labaInduk * dei.multiplier) / scalingRefEps);
         if (!inBand(impliedShares)) {
-          const scaledEps = eps * dei.multiplier;
-          const newImplied = Math.abs((labaInduk * dei.multiplier) / scaledEps);
+          const scaledRef = scalingRefEps * dei.multiplier;
+          const newImplied = Math.abs((labaInduk * dei.multiplier) / scaledRef);
           if (inBand(newImplied)) {
-            eps = scaledEps;
+            if (typeof eps === 'number') eps = eps * dei.multiplier;
+            if (typeof epsContinuing === 'number') epsContinuing = epsContinuing * dei.multiplier;
+            if (typeof epsDiscontinued === 'number') epsDiscontinued = epsDiscontinued * dei.multiplier;
+            if (typeof effectiveEps === 'number') effectiveEps = effectiveEps * dei.multiplier;
             epsScaledByMultiplier = true;
             infoFlags.push(`EPS disesuaikan dengan faktor pembulatan (${dei.pembulatan})`);
           } else {
@@ -1626,15 +1823,24 @@
             if (validation.status === 'OK') validation.status = 'WASPADA';
           }
         }
-      } else if (!isUsd && Math.abs(eps) < 1e-6) {
-        eps = eps * dei.multiplier;
+      } else if (!isUsd && Math.abs(scalingRefEps) < 1e-6) {
+        if (typeof eps === 'number') eps = eps * dei.multiplier;
+        if (typeof epsContinuing === 'number') epsContinuing = epsContinuing * dei.multiplier;
+        if (typeof epsDiscontinued === 'number') epsDiscontinued = epsDiscontinued * dei.multiplier;
+        if (typeof effectiveEps === 'number') effectiveEps = effectiveEps * dei.multiplier;
         epsScaledByMultiplier = true;
         infoFlags.push(`EPS disesuaikan dengan faktor pembulatan (${dei.pembulatan})`);
       }
     }
 
     if (epsScaledByMultiplier && dei.multiplier > 1) {
-      effectiveEpsDecimals = Math.max(0, rawEpsDecimals - Math.round(Math.log10(dei.multiplier)));
+      const shift = Math.round(Math.log10(dei.multiplier));
+      const adjCont = Math.max(0, rawContDecimals - shift);
+      const adjDisc = epsDiscontinuedRaw !== null ? Math.max(0, rawDiscDecimals - shift) : 0;
+      effectiveEpsDecimals =
+        epsDiscontinuedRaw !== null && epsDiscontinued !== 0
+          ? Math.max(adjCont, adjDisc)
+          : adjCont;
     }
 
     if (typeof eps === 'number' && Number.isFinite(eps)) {
@@ -1644,18 +1850,24 @@
       rawMetrics[C.EPS_KEY] = eps;
     }
 
+    if (typeof effectiveEps === 'number' && Number.isFinite(effectiveEps) && Math.abs(effectiveEps) >= 1e-4) {
+      effectiveEps = Math.round(effectiveEps * 1e6) / 1e6;
+    }
+
     let shareEstimated = false;
     let shareGalatPersen = null;
     if (
       rawMetrics[C.SHARES_KEY] === null &&
-      typeof eps === 'number' &&
-      eps !== 0 &&
+      typeof effectiveEps === 'number' &&
+      effectiveEps !== 0 &&
       typeof labaInduk === 'number' &&
       labaInduk !== 0
     ) {
-      const estShares = Math.round((labaInduk * dei.multiplier) / eps);
+      const netIncomeNorm = labaInduk * dei.multiplier;
+      const estShares = Math.round(netIncomeNorm / effectiveEps);
+      const epsHalfStep = 0.5 * Math.pow(10, -effectiveEpsDecimals);
       const galat =
-        Math.round(Math.abs(((0.5 * Math.pow(10, -effectiveEpsDecimals)) / eps) * 100) * 1e6) / 1e6;
+        Math.round((((Math.abs(estShares) * epsHalfStep) / Math.abs(netIncomeNorm)) * 100) * 1e6) / 1e6;
       shareGalatPersen = galat;
       if (galat > 1.0) {
         rawMetrics[C.SHARES_KEY] = null;
@@ -1665,7 +1877,11 @@
       } else {
         rawMetrics[C.SHARES_KEY] = Math.abs(estShares);
         shareEstimated = true;
-        infoFlags.push('Jumlah saham beredar (estimasi memakai EPS tertimbang)');
+        infoFlags.push(
+          epsDiscontinued !== 0
+            ? 'Jumlah saham beredar (estimasi memakai EPS operasi dilanjutkan + dihentikan)'
+            : 'Jumlah saham beredar (estimasi memakai EPS tertimbang)'
+        );
       }
     }
 
@@ -1763,6 +1979,7 @@
   const PARSER = {
     normalizeText,
     normalizeCompact,
+    normalizeSheetName,
     findValueInRow,
     parseCellNumber,
     sequenceMatcherRatio,
