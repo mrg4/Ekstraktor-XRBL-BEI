@@ -1,0 +1,591 @@
+/*
+ * Architectural dark-canvas motion & UI-state controller.
+ * Zero business logic changes; keeps all existing app.js IDs intact.
+ * Includes: mouse-tracking radial spotlight, drifting node network canvas,
+ * spring drawer toggle, preview modal, quick export bridge, magnetic buttons,
+ * counter bump feedback, and Redrawn Arrow replay (Effect Atlas License 1.0).
+ */
+(function () {
+  'use strict';
+
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const isReduced = () => reducedMotionQuery.matches;
+
+  function initMouseSpotlight() {
+    const spot = document.getElementById('mouseSpotlight');
+    if (!spot) return;
+
+    let targetX = 50;
+    let targetY = 50;
+    let currentX = 50;
+    let currentY = 50;
+    let raf = 0;
+
+    function tick() {
+      raf = 0;
+      if (isReduced()) return;
+      currentX += (targetX - currentX) * 0.1;
+      currentY += (targetY - currentY) * 0.1;
+      spot.style.setProperty('--mx', `${currentX.toFixed(2)}%`);
+      spot.style.setProperty('--my', `${currentY.toFixed(2)}%`);
+      if (Math.abs(targetX - currentX) > 0.08 || Math.abs(targetY - currentY) > 0.08) {
+        raf = requestAnimationFrame(tick);
+      }
+    }
+
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerType === 'touch' || isReduced()) return;
+        targetX = (e.clientX / Math.max(1, window.innerWidth)) * 100;
+        targetY = (e.clientY / Math.max(1, window.innerHeight)) * 100;
+        if (!raf) raf = requestAnimationFrame(tick);
+      },
+      { passive: true }
+    );
+  }
+
+  // Restrained low-opacity floating data nodes drifting slowly across the canvas.
+  function initAmbientCanvas() {
+    const canvas = document.getElementById('ambientCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let nodes = [];
+    let raf = 0;
+
+    function seed() {
+      const count = width < 700 ? 18 : 34;
+      nodes = Array.from({ length: count }, (_, i) => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        vx: (Math.random() - 0.5) * 0.22,
+        vy: (Math.random() - 0.5) * 0.22,
+        r: 1.2 + Math.random() * 1.4,
+        tint: i % 3 === 0 ? '94,234,212' : '148,163,184',
+        alpha: 0.16 + Math.random() * 0.24
+      }));
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      seed();
+    }
+
+    function draw() {
+      raf = 0;
+      if (isReduced() || document.hidden) return;
+      ctx.clearRect(0, 0, width, height);
+
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        a.x += a.vx;
+        a.y += a.vy;
+        if (a.x < -10) a.x = width + 10;
+        if (a.x > width + 10) a.x = -10;
+        if (a.y < -10) a.y = height + 10;
+        if (a.y > height + 10) a.y = -10;
+
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 145) {
+            const lineAlpha = (1 - dist / 145) * 0.08;
+            ctx.strokeStyle = `rgba(148,163,184,${lineAlpha.toFixed(3)})`;
+            ctx.lineWidth = 0.7;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+
+        ctx.fillStyle = `rgba(${a.tint},${a.alpha})`;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      raf = requestAnimationFrame(draw);
+    }
+
+    resize();
+    if (!isReduced()) raf = requestAnimationFrame(draw);
+
+    window.addEventListener('resize', resize, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      } else if (!document.hidden && !isReduced() && !raf) {
+        raf = requestAnimationFrame(draw);
+      }
+    });
+  }
+
+  function initDrawer() {
+    const shell = document.getElementById('extractionForm');
+    const cluster = document.getElementById('drawerCluster');
+    const handle = document.getElementById('metricsHandle');
+    const drawer = document.getElementById('metricsSection');
+    if (!shell || !handle || !drawer) return;
+
+    function setOpen(open) {
+      shell.dataset.drawerOpen = String(open);
+      handle.setAttribute('aria-expanded', String(open));
+      drawer.setAttribute('aria-hidden', String(!open));
+      drawer.inert = !open;
+    }
+
+    handle.addEventListener('click', () => {
+      const next = shell.dataset.drawerOpen !== 'true';
+      setOpen(next);
+      if (next) {
+        const search = document.getElementById('metricSearch');
+        if (search) window.setTimeout(() => search.focus({ preventScroll: true }), 200);
+      }
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (shell.dataset.drawerOpen !== 'true') return;
+      const modal = document.getElementById('previewModal');
+      if (modal && modal.dataset.open === 'true') return;
+      if (cluster && cluster.contains(e.target)) return;
+      if (e.target.closest && e.target.closest('.toast-stack')) return;
+      setOpen(false);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const modal = document.getElementById('previewModal');
+      if (e.key === 'Escape' && (!modal || modal.dataset.open !== 'true')) {
+        if (shell.dataset.drawerOpen === 'true') {
+          setOpen(false);
+          handle.focus({ preventScroll: true });
+        }
+      }
+    });
+  }
+
+  function initPreviewModal() {
+    const modal = document.getElementById('previewModal');
+    const openBtn = document.getElementById('previewBtn');
+    const closeBtn = document.getElementById('closePreviewBtn');
+    if (!modal || !openBtn || !closeBtn) return;
+
+    let lastFocused = null;
+
+    function openModal() {
+      if (modal.dataset.open === 'true') return;
+      lastFocused = document.activeElement;
+      modal.dataset.open = 'true';
+      modal.setAttribute('aria-hidden', 'false');
+      modal.inert = false;
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+        closeBtn.focus({ preventScroll: true });
+      });
+      // Re-measure tab indicator after the modal spring scale-in settles.
+      window.setTimeout(() => {
+        if (modal.dataset.open === 'true') window.dispatchEvent(new Event('resize'));
+      }, 390);
+    }
+
+    function closeModal() {
+      if (modal.dataset.open !== 'true') return;
+      modal.dataset.open = 'false';
+      modal.setAttribute('aria-hidden', 'true');
+      modal.inert = true;
+      if (lastFocused && typeof lastFocused.focus === 'function') {
+        lastFocused.focus({ preventScroll: true });
+      }
+    }
+
+    openBtn.addEventListener('click', openModal);
+    closeBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal.dataset.open === 'true') {
+        closeModal();
+      }
+    });
+
+    const resultsMeta = document.getElementById('resultsMeta');
+    if (resultsMeta) {
+      let prev = resultsMeta.textContent;
+      const metaObs = new MutationObserver(() => {
+        const next = resultsMeta.textContent;
+        if (next !== prev && next.includes('emiten diproses')) {
+          openModal();
+        }
+        prev = next;
+      });
+      metaObs.observe(resultsMeta, { childList: true, characterData: true, subtree: true });
+    }
+  }
+
+  const nudgeState = new WeakMap();
+
+  function replayNudge(el, cls, fallbackMs) {
+    if (!el) return;
+    const prev = nudgeState.get(el);
+    if (prev) {
+      window.clearTimeout(prev.timer);
+      el.removeEventListener('animationend', prev.onEnd);
+      el.classList.remove(prev.cls);
+    }
+
+    void el.offsetWidth;
+    el.classList.add(cls);
+
+    const clear = () => {
+      const cur = nudgeState.get(el);
+      if (!cur || cur.onEnd !== onEnd) return;
+      window.clearTimeout(cur.timer);
+      el.removeEventListener('animationend', cur.onEnd);
+      el.classList.remove(cur.cls);
+      nudgeState.delete(el);
+    };
+
+    const onEnd = (e) => {
+      if (e.target !== el) return;
+      clear();
+    };
+
+    el.addEventListener('animationend', onEnd);
+    const timer = window.setTimeout(clear, fallbackMs || 760);
+    nudgeState.set(el, { timer, onEnd, cls });
+  }
+
+  function getPrerequisiteState() {
+    const fileList = document.getElementById('fileList');
+    const fileCountEl = document.getElementById('fileCount');
+    const selectedEl = document.getElementById('selectedCount');
+    const realDownloadBtn = document.getElementById('downloadBtn');
+    const spinner = document.getElementById('btnSpinner');
+
+    const fileCountFromList = fileList ? fileList.children.length : 0;
+    const fileCountFromText = fileCountEl ? parseInt(fileCountEl.textContent || '0', 10) : 0;
+    const filesCount = Math.max(
+      fileCountFromList,
+      Number.isFinite(fileCountFromText) ? fileCountFromText : 0
+    );
+
+    const parsedMetrics = selectedEl ? parseInt(selectedEl.textContent || '0', 10) : 0;
+    const metricsCount = Number.isFinite(parsedMetrics) ? parsedMetrics : 0;
+
+    const busy = Boolean(spinner && !spinner.hidden);
+    const exportReady = Boolean(realDownloadBtn && !realDownloadBtn.disabled);
+
+    return { filesCount, metricsCount, busy, exportReady };
+  }
+
+  function triggerDropzoneNudge() {
+    const dz = document.getElementById('dropzone');
+    replayNudge(dz, 'is-nudge-shake');
+  }
+
+  function triggerMetricsPeekNudge() {
+    const shell = document.getElementById('extractionForm');
+    const cluster = document.getElementById('drawerCluster');
+    const handle = document.getElementById('metricsHandle');
+    if (!cluster) return;
+    const isOpen = shell && shell.dataset.drawerOpen === 'true';
+    replayNudge(cluster, isOpen ? 'is-nudge-open' : 'is-nudge-peek');
+    if (handle) replayNudge(handle, 'is-nudge-handle');
+  }
+
+  function triggerExtractCtaNudge() {
+    const submitBtn = document.getElementById('submitBtn');
+    replayNudge(submitBtn, 'is-nudge-cta');
+  }
+
+  function initQuickExportBridge() {
+    const form = document.getElementById('extractionForm');
+    const submitBtn = document.getElementById('submitBtn');
+    const quickBtn = document.getElementById('exportQuickBtn');
+    const realBtn = document.getElementById('downloadBtn');
+    const fileList = document.getElementById('fileList');
+    const fileCountEl = document.getElementById('fileCount');
+    const selectedEl = document.getElementById('selectedCount');
+    const spinner = document.getElementById('btnSpinner');
+
+    if (!submitBtn || !quickBtn || !realBtn) return;
+
+    let isSyncing = false;
+
+    function setDisabledAttr(el, disabled) {
+      if (disabled) {
+        if (!el.hasAttribute('disabled')) el.setAttribute('disabled', '');
+      } else if (el.hasAttribute('disabled')) {
+        el.removeAttribute('disabled');
+      }
+    }
+
+    function setAriaDisabled(el, disabled) {
+      const next = String(Boolean(disabled));
+      if (el.getAttribute('aria-disabled') !== next) {
+        el.setAttribute('aria-disabled', next);
+      }
+    }
+
+    function syncButtons() {
+      if (isSyncing) return;
+      isSyncing = true;
+      try {
+        const { filesCount, metricsCount, busy, exportReady } = getPrerequisiteState();
+        const canExtract = filesCount > 0 && metricsCount > 0 && !busy;
+        const canExport = exportReady && !busy;
+
+        // Keep both buttons clickable (cursor: pointer) when not actively processing
+        // so prerequisite click-nudges always fire reliably without touching app.js.
+        if (busy) {
+          setDisabledAttr(submitBtn, true);
+          setAriaDisabled(submitBtn, true);
+          submitBtn.classList.remove('is-gated');
+          setDisabledAttr(quickBtn, true);
+          setAriaDisabled(quickBtn, true);
+          quickBtn.classList.remove('is-gated');
+        } else {
+          setDisabledAttr(submitBtn, false);
+          setAriaDisabled(submitBtn, !canExtract);
+          submitBtn.classList.toggle('is-gated', !canExtract);
+
+          setDisabledAttr(quickBtn, false);
+          setAriaDisabled(quickBtn, !canExport);
+          quickBtn.classList.toggle('is-gated', !canExport);
+        }
+        // Discard mutation records generated by syncButtons itself to prevent microtask loops.
+        attrObs.takeRecords();
+      } finally {
+        isSyncing = false;
+      }
+    }
+
+    function enforcePrerequisiteOrder(targetAction, event) {
+      const { filesCount, metricsCount, busy, exportReady } = getPrerequisiteState();
+      if (busy) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return false;
+      }
+
+      if (filesCount === 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        triggerDropzoneNudge();
+        return false;
+      }
+
+      if (metricsCount === 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        triggerMetricsPeekNudge();
+        return false;
+      }
+
+      if (targetAction === 'export' && !exportReady) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        triggerExtractCtaNudge();
+        return false;
+      }
+
+      return true;
+    }
+
+    submitBtn.addEventListener(
+      'click',
+      (e) => {
+        enforcePrerequisiteOrder('extract', e);
+      },
+      true
+    );
+
+    if (form) {
+      form.addEventListener(
+        'submit',
+        (e) => {
+          enforcePrerequisiteOrder('extract', e);
+        },
+        true
+      );
+    }
+
+    quickBtn.addEventListener('click', (e) => {
+      if (!enforcePrerequisiteOrder('export', e)) return;
+      realBtn.click();
+    });
+
+    const attrObs = new MutationObserver(syncButtons);
+    attrObs.observe(realBtn, { attributes: true, attributeFilter: ['disabled'] });
+    attrObs.observe(submitBtn, { attributes: true, attributeFilter: ['disabled'] });
+    if (spinner) attrObs.observe(spinner, { attributes: true, attributeFilter: ['hidden'] });
+    if (fileList) attrObs.observe(fileList, { childList: true });
+    if (fileCountEl) attrObs.observe(fileCountEl, { childList: true, characterData: true, subtree: true });
+    if (selectedEl) attrObs.observe(selectedEl, { childList: true, characterData: true, subtree: true });
+
+    syncButtons();
+  }
+
+  function bindMagneticButtons() {
+    document.querySelectorAll('.magnetic-btn').forEach((btn) => {
+      btn.addEventListener('pointermove', (e) => {
+        if (
+          e.pointerType === 'touch' ||
+          btn.disabled ||
+          btn.classList.contains('is-gated') ||
+          isReduced()
+        ) {
+          return;
+        }
+        const rect = btn.getBoundingClientRect();
+        const x = (e.clientX - (rect.left + rect.width / 2)) * 0.1;
+        const y = (e.clientY - (rect.top + rect.height / 2)) * 0.14;
+        btn.style.setProperty('--mag-x', `${x.toFixed(1)}px`);
+        btn.style.setProperty('--mag-y', `${y.toFixed(1)}px`);
+      });
+      btn.addEventListener('pointerleave', () => {
+        btn.style.removeProperty('--mag-x');
+        btn.style.removeProperty('--mag-y');
+      });
+    });
+  }
+
+  function bindCounterBumps() {
+    const pairs = [
+      ['fileCount', 'heroFileStat'],
+      ['selectedCount', 'heroMetricStat'],
+      ['naTabCount', null]
+    ];
+    pairs.forEach(([sourceId, mirrorId]) => {
+      const el = document.getElementById(sourceId);
+      const mirror = mirrorId ? document.getElementById(mirrorId) : null;
+      if (!el) return;
+      let prev = el.textContent;
+      if (mirror) mirror.textContent = prev;
+
+      function bump(node) {
+        if (!node || isReduced()) return;
+        node.classList.remove('is-bumped');
+        void node.offsetWidth;
+        node.classList.add('is-bumped');
+        window.setTimeout(() => node.classList.remove('is-bumped'), 260);
+      }
+
+      const observer = new MutationObserver(() => {
+        if (el.textContent === prev) return;
+        prev = el.textContent;
+        bump(el);
+        if (mirror) {
+          mirror.textContent = prev;
+          bump(mirror);
+        }
+      });
+      observer.observe(el, { childList: true, characterData: true, subtree: true });
+    });
+  }
+
+  function bindDropzoneArrow() {
+    const dz = document.getElementById('dropzone');
+    if (!dz) return;
+    const on = () => dz.classList.add('is-on');
+    const off = () => dz.classList.remove('is-on');
+    dz.addEventListener('pointerenter', on);
+    dz.addEventListener('pointerleave', off);
+    dz.addEventListener('focus', on);
+    dz.addEventListener('blur', off);
+  }
+
+  function createToastCloseButton(banner) {
+    if (!banner || banner.querySelector('.toast-close')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-close';
+    btn.setAttribute('aria-label', 'Tutup notifikasi');
+    btn.innerHTML =
+      '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4L4 12"></path></svg>';
+    btn.addEventListener('click', () => {
+      if (banner.id === 'cdnWarningBanner') banner.hidden = true;
+      else banner.remove();
+    });
+    banner.appendChild(btn);
+  }
+
+  function initToastDismiss() {
+    const cdnBanner = document.getElementById('cdnWarningBanner');
+    if (cdnBanner) {
+      const btn = cdnBanner.querySelector('[data-dismiss-toast]');
+      if (btn) {
+        btn.addEventListener('click', () => {
+          cdnBanner.hidden = true;
+        });
+      }
+    }
+
+    const statusArea = document.getElementById('statusArea');
+    if (!statusArea) return;
+    const obs = new MutationObserver(() => {
+      statusArea.querySelectorAll('.banner').forEach((banner) => {
+        if (!banner.querySelector('.toast-content')) {
+          const content = document.createElement('div');
+          content.className = 'toast-content';
+          while (banner.firstChild) content.appendChild(banner.firstChild);
+          banner.appendChild(content);
+        }
+        createToastCloseButton(banner);
+      });
+    });
+    obs.observe(statusArea, { childList: true });
+  }
+
+  function initQueueStateToggle() {
+    const uploadCard = document.getElementById('uploadSection');
+    const fileList = document.getElementById('fileList');
+    const fileCount = document.getElementById('fileCount');
+    if (!uploadCard || !fileList) return;
+
+    function sync() {
+      const countFromList = fileList.children.length;
+      const countFromText = fileCount ? parseInt(fileCount.textContent || '0', 10) : 0;
+      const hasFiles = countFromList > 0 || (Number.isFinite(countFromText) && countFromText > 0);
+      uploadCard.dataset.hasFiles = String(hasFiles);
+    }
+
+    const obs = new MutationObserver(sync);
+    obs.observe(fileList, { childList: true });
+    if (fileCount) obs.observe(fileCount, { childList: true, characterData: true, subtree: true });
+    sync();
+  }
+
+  function init() {
+    initMouseSpotlight();
+    initAmbientCanvas();
+    initDrawer();
+    initPreviewModal();
+    initQuickExportBridge();
+    initToastDismiss();
+    initQueueStateToggle();
+    bindMagneticButtons();
+    bindCounterBumps();
+    bindDropzoneArrow();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

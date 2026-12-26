@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DataLapkeu - Ekstrak Laporan Keuangan BEI ke Excel</title>
+  <meta name="description" content="Konversi file XBRL IDX/BEI ke satu Excel rapi untuk banyak emiten. Satuan otomatis seragam untuk olah data skripsi, riset, dan analisis saham.">
+  <meta name="application-name" content="DataLapkeu">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="canonical" href="https://datalapkeu.web.id/">
+  <meta property="og:site_name" content="DataLapkeu">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="id_ID">
+  <meta property="og:title" content="DataLapkeu - Ekstrak Laporan Keuangan BEI ke Excel">
+  <meta property="og:description" content="Konversi file XBRL IDX/BEI ke satu Excel rapi untuk banyak emiten. Satuan otomatis seragam untuk olah data skripsi, riset, dan analisis saham.">
+  <meta property="og:url" content="https://datalapkeu.web.id/">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "DataLapkeu",
+    "url": "https://datalapkeu.web.id/"
+  }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+  <script src="js/config.js" defer></script>
+  <script src="js/parser.js" defer></script>
+  <script src="js/export.js" defer></script>
+  <script src="js/app.js" defer></script>
+  <script src="js/motion.js" defer></script>
+</head>
+<body>
+  <div class="canvas-backdrop" aria-hidden="true">
+    <div class="aurora-mesh aurora-teal"></div>
+    <div class="aurora-mesh aurora-slate"></div>
+    <div class="aurora-mesh aurora-emerald"></div>
+    <div class="dot-grid"></div>
+    <div class="wireframe-rings">
+      <svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" class="rings-svg">
+        <g class="ring-group ring-slow">
+          <circle cx="600" cy="400" r="310" fill="none" stroke="rgba(148,163,184,0.08)" stroke-width="1" stroke-dasharray="6 10"></circle>
+          <circle cx="600" cy="400" r="420" fill="none" stroke="rgba(94,234,212,0.06)" stroke-width="1"></circle>
+        </g>
+        <g class="ring-group ring-rev">
+          <circle cx="600" cy="400" r="525" fill="none" stroke="rgba(148,163,184,0.05)" stroke-width="1" stroke-dasharray="2 14"></circle>
+          <line x1="600" y1="30" x2="600" y2="770" stroke="rgba(148,163,184,0.035)" stroke-width="1"></line>
+          <line x1="120" y1="400" x2="1080" y2="400" stroke="rgba(148,163,184,0.035)" stroke-width="1"></line>
+        </g>
+      </svg>
+    </div>
+    <canvas id="ambientCanvas" class="ambient-canvas"></canvas>
+    <div id="mouseSpotlight" class="mouse-spotlight"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <div class="frame-badge" aria-label="XBRL BEI">
+    <span class="status-pulse" aria-hidden="true"></span>
+    <span class="frame-brand">XBRL BEI</span>
+  </div>
+
+  <div class="toast-stack" aria-live="polite">
+    <div id="cdnWarningBanner" class="banner banner-error toast-banner" role="alert" hidden>
+      <div class="toast-content">
+        <span class="banner-label">Pustaka Belum Siap</span>
+        <span id="cdnWarningText">Pustaka SheetJS (XLSX) gagal dimuat dari CDN. Periksa koneksi internet Anda lalu muat ulang halaman.</span>
+      </div>
+      <button type="button" class="toast-close" aria-label="Tutup notifikasi" data-dismiss-toast>
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4L4 12"></path>
+        </svg>
+      </button>
+    </div>
+    <div id="statusArea" class="status-area" role="status" aria-live="polite"></div>
+  </div>
+
+  <main id="mainContent" class="stage">
+    <div class="split-layout">
+      <section class="hero-pane" aria-labelledby="heroTitle">
+        <h1 id="heroTitle" class="hero-title">
+          <span class="hero-line">Ekstraktor Laporan</span>
+          <span class="hero-line hero-accent">Keuangan</span>
+        </h1>
+        <p class="hero-subtitle">Ubah kumpulan berkas laporan keuangan emiten Indonesia menjadi satu file Excel dengan akurat.</p>
+        <div class="hero-stats" aria-label="Ringkasan sesi">
+          <div class="stat-item">
+            <span id="heroFileStat" class="stat-value tabular animated-num">0</span>
+            <span class="stat-label">Berkas</span>
+          </div>
+          <span class="stat-divider" aria-hidden="true"></span>
+          <div class="stat-item">
+            <span id="heroMetricStat" class="stat-value tabular animated-num">0</span>
+            <span class="stat-label">Metrik</span>
+          </div>
+          <span class="stat-divider" aria-hidden="true"></span>
+          <div class="stat-item">
+            <span class="stat-value tabular">3</span>
+            <span class="stat-label">Lembar</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="card-pane">
+        <form id="extractionForm" class="workspace-shell" data-drawer-open="false" novalidate>
+          <div class="drawer-cluster" id="drawerCluster">
+            <button
+              type="button"
+              id="metricsHandle"
+              class="metrics-handle"
+              aria-expanded="false"
+              aria-controls="metricsSection"
+              aria-label="Buka atau tutup pilihan metrik"
+            >
+              <span class="handle-chevron" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 3L5 8l5 5"></path>
+                </svg>
+              </span>
+              <span class="handle-text">
+                <span id="selectedCount" class="tabular animated-num">0</span>
+                <span>Metrik</span>
+                <span id="totalMetricsCount" class="sr-only">43</span>
+              </span>
+            </button>
+
+            <section
+              id="metricsSection"
+              class="metrics-drawer"
+              aria-labelledby="metricsHeading"
+              aria-hidden="true"
+              inert
+            >
+              <div class="drawer-inner">
+                <div class="drawer-head">
+                  <div class="drawer-title-group">
+                    <h2 id="metricsHeading" class="card-title">Pilihan Metrik</h2>
+                  </div>
+                  <div class="bulk-actions">
+                    <button type="button" id="selectAllBtn" class="ghost-btn">Pilih semua</button>
+                    <button type="button" id="deselectAllBtn" class="ghost-btn">Kosongkan</button>
+                  </div>
+                </div>
+
+                <div class="search-field">
+                  <label for="metricSearch" class="sr-only">Cari metrik</label>
+                  <div class="search-input-wrap">
+                    <svg class="search-glyph" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="9" cy="9" r="5.5"></circle>
+                      <path d="M13.5 13.5L17 17"></path>
+                    </svg>
+                    <input
+                      type="search"
+                      id="metricSearch"
+                      class="text-input"
+                      autocomplete="off"
+                      spellcheck="false"
+                    >
+                    <button type="button" id="clearSearchBtn" class="search-clear" aria-label="Bersihkan pencarian" hidden>&times;</button>
+                  </div>
+                </div>
+
+                <div id="metricsAccordionContainer" class="metrics-accordion"></div>
+              </div>
+            </section>
+          </div>
+
+          <section id="uploadSection" class="upload-card" data-has-files="false" aria-labelledby="uploadHeading">
+            <div class="card-rim" aria-hidden="true"></div>
+
+            <div class="card-head">
+              <div class="head-title">
+                <span class="head-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <path d="M14 2v6h6"></path>
+                  </svg>
+                </span>
+                <h2 id="uploadHeading" class="card-title">Berkas Laporan</h2>
+              </div>
+              <span class="meta-badge tabular">.xlsx / .xls</span>
+            </div>
+
+            <div
+              id="dropzone"
+              class="dropzone"
+              role="button"
+              tabindex="0"
+              aria-label="Pilih atau seret berkas Excel laporan keuangan BEI"
+            >
+              <div class="dropzone-shimmer" aria-hidden="true"></div>
+              <input
+                type="file"
+                id="fileInput"
+                class="file-input-hidden"
+                accept=".xlsx,.xls"
+                multiple
+              >
+              <div class="dropzone-icon" aria-hidden="true">
+                <svg class="rd-arrow rd-up dropzone-arrow-svg" viewBox="0 0 24 12" width="24" height="12">
+                  <g class="rd-spent">
+                    <path class="rd-shaft" pathLength="1" d="M1 6H23"></path>
+                    <path class="rd-barb" pathLength="1" d="M23 6L18 1.5"></path>
+                    <path class="rd-barb" pathLength="1" d="M23 6L18 10.5"></path>
+                  </g>
+                  <g class="rd-fresh">
+                    <path class="rd-shaft" pathLength="1" d="M1 6H23"></path>
+                    <path class="rd-barb" pathLength="1" d="M23 6L18 1.5"></path>
+                    <path class="rd-barb" pathLength="1" d="M23 6L18 10.5"></path>
+                  </g>
+                </svg>
+                <svg class="dropzone-plus-svg" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                  <path d="M10 4v12M4 10h12"></path>
+                </svg>
+              </div>
+              <p class="dropzone-primary">Seret atau pilih berkas</p>
+              <span class="dropzone-compact-label">Tambah berkas</span>
+            </div>
+
+            <div class="queue-section">
+              <div class="queue-header">
+                <span class="queue-title">Antrean (<span id="fileCount" class="tabular animated-num">0</span>)</span>
+                <button type="button" id="clearFilesBtn" class="text-btn" hidden>Hapus semua</button>
+              </div>
+              <ul id="fileList" class="file-list" aria-live="polite"></ul>
+            </div>
+
+            <div id="progressWrap" class="progress-wrap" hidden>
+              <div class="progress-meta">
+                <span id="progressLabel">Memproses berkas</span>
+                <span id="progressText" class="tabular">0 / 0</span>
+              </div>
+              <progress id="batchProgress" class="batch-progress" max="100" value="0"></progress>
+            </div>
+
+            <div class="action-area">
+              <button type="submit" id="submitBtn" class="ea-split-fill primary-cta magnetic-btn" disabled>
+                <span class="btn-sheen" aria-hidden="true"></span>
+                <span id="btnSpinner" class="btn-spinner" aria-hidden="true" hidden></span>
+                <span id="btnLabel">Ekstrak Laporan</span>
+              </button>
+
+              <div class="secondary-actions">
+                <button type="button" id="exportQuickBtn" class="secondary-btn magnetic-btn" disabled>
+                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 3v10"></path>
+                    <path d="m6 9 4 4 4-4"></path>
+                    <path d="M4 16h12"></path>
+                  </svg>
+                  <span>Ekspor</span>
+                </button>
+                <button type="button" id="previewBtn" class="secondary-btn magnetic-btn">
+                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"></path>
+                    <circle cx="10" cy="10" r="2.2"></circle>
+                  </svg>
+                  <span>Preview</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <div class="frame-footer" aria-hidden="true">
+    <span class="frame-meta">Built by Rasyidan Arzad &middot; 2026</span>
+  </div>
+
+  <a
+    href="https://www.instagram.com/bittercomplicated_?dmpr=MTB6MTdvbHpxYXJp"
+    target="_blank"
+    rel="noopener noreferrer"
+    aria-label="Lapor Bug"
+    title="Lapor Bug"
+    class="report-bug-btn"
+  >
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="8" y="6" width="8" height="14" rx="4"></rect>
+      <path d="M9.5 6V4.5a2.5 2.5 0 0 1 5 0V6"></path>
+      <path d="M8 11H4.5"></path>
+      <path d="M19.5 11H16"></path>
+      <path d="M8 15.5l-3 1.5"></path>
+      <path d="M16 15.5l3 1.5"></path>
+      <path d="M8.5 7.5 6 5.5"></path>
+      <path d="M15.5 7.5 18 5.5"></path>
+      <path d="M12 10v10"></path>
+    </svg>
+    <span class="report-bug-tooltip" aria-hidden="true">Lapor Bug</span>
+  </a>
+
+  <div
+    id="previewModal"
+    class="modal-backdrop"
+    data-open="false"
+    aria-hidden="true"
+    inert
+  >
+    <section
+      id="resultsSection"
+      class="modal-surface"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="resultsHeading"
+    >
+      <div class="modal-head">
+        <div class="modal-title-group">
+          <h2 id="resultsHeading" class="card-title">Pratinjau &amp; Ekspor</h2>
+          <p id="resultsMeta" class="section-caption">Menunggu unggahan berkas</p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="downloadBtn" class="ea-split-fill download-cta magnetic-btn" disabled>
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 3v10"></path>
+              <path d="m6 9 4 4 4-4"></path>
+              <path d="M4 16h12"></path>
+            </svg>
+            <span>Unduh Excel (.xlsx)</span>
+          </button>
+          <button type="button" id="closePreviewBtn" class="icon-close-btn" aria-label="Tutup pratinjau">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M5 5l10 10M15 5L5 15"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="unsupportedWarningBanner" class="banner banner-warn modal-banner" role="alert" hidden>
+        <span class="banner-label">Peringatan Sektor</span>
+        <span id="unsupportedWarningText"></span>
+      </div>
+
+      <div class="tabs-bar" role="tablist" aria-label="Bagian pratinjau hasil">
+        <span id="tabIndicator" class="tab-indicator" aria-hidden="true"></span>
+        <button type="button" role="tab" id="tabBtnResults" class="tab-btn" aria-selected="true" aria-controls="tabPanelResults" data-tab="results">
+          Hasil Ekstraksi
+        </button>
+        <button type="button" role="tab" id="tabBtnNa" class="tab-btn" aria-selected="false" aria-controls="tabPanelNa" data-tab="na" tabindex="-1">
+          Penjelasan NA <span id="naTabCount" class="tab-count tabular animated-num" hidden>0</span>
+        </button>
+        <button type="button" role="tab" id="tabBtnNotes" class="tab-btn" aria-selected="false" aria-controls="tabPanelNotes" data-tab="notes" tabindex="-1">
+          Catatan Emiten
+        </button>
+        <button type="button" role="tab" id="tabBtnValidation" class="tab-btn" aria-selected="false" aria-controls="tabPanelValidation" data-tab="validation" tabindex="-1">
+          Validasi &amp; Sektor
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div id="tabPanelResults" role="tabpanel" aria-labelledby="tabBtnResults" class="tab-panel"></div>
+        <div id="tabPanelNa" role="tabpanel" aria-labelledby="tabBtnNa" class="tab-panel" hidden></div>
+        <div id="tabPanelNotes" role="tabpanel" aria-labelledby="tabBtnNotes" class="tab-panel" hidden></div>
+        <div id="tabPanelValidation" role="tabpanel" aria-labelledby="tabBtnValidation" class="tab-panel" hidden></div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
