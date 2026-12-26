@@ -4,15 +4,18 @@
   const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
   const OUTPUT_FILENAME = 'hasil_ekstraksi.xlsx';
 
-  const SECTOR_PREFIX_REGEX = /\b([1-9])(21|22|31|32|51|52)\d{4}m?\b/i;
-  const SUPPORTED_SECTOR_PREFIXES = ['1', '2', '3', '4', '7'];
+  const SECTOR_PREFIX_REGEX = /^([1-9])(21|22|31|32|51|52)\d{4}$/i;
+  const SUPPORTED_SECTOR_PREFIXES = ['1', '2', '3', '4', '5', '6', '7', '8'];
 
   const SECTOR_NAMES = {
-    '1': 'Umum / Holding',
+    '1': 'Umum',
     '2': 'Properti',
     '3': 'Infrastruktur / Telko / Energi',
-    '4': 'Perbankan / Keuangan / Syariah',
-    '7': 'KIK / DIRE / DINFRA'
+    '4': 'Perbankan',
+    '5': 'Perusahaan Efek / Sekuritas',
+    '6': 'Asuransi',
+    '7': 'KIK / DIRE / DINFRA',
+    '8': 'Lembaga Pembiayaan'
   };
 
   const SECTOR_ROUTING = {
@@ -33,14 +36,28 @@
     },
     '4': {
       bs: ['4210000', '4220000'],
-      // Trailing 4311000/4321000 supports by-function financial IS sheets if present.
       is: ['4312000', '4322000', '4311000', '4321000'],
       cf: ['4510000', '4520000']
+    },
+    '5': {
+      bs: ['5210000', '5220000'],
+      is: ['5312000', '5322000', '5311000', '5321000'],
+      cf: ['5510000', '5520000']
+    },
+    '6': {
+      bs: ['6210000', '6220000'],
+      is: ['6312000', '6322000', '6311000', '6321000'],
+      cf: ['6510000', '6520000']
     },
     '7': {
       bs: ['7210000', '7220000'],
       is: ['7311000', '7312000', '7321000', '7322000'],
       cf: ['7510000', '7520000']
+    },
+    '8': {
+      bs: ['8210000', '8220000'],
+      is: ['8312000', '8322000', '8311000', '8321000'],
+      cf: ['8510000', '8520000']
     }
   };
 
@@ -66,7 +83,7 @@
   const TICKER_INLINE_PATTERN =
     /(?:kode\s+(?:entitas|emiten|saham|perusahaan|efek)|entity\s+ticker\s+symbol|ticker\s+(?:symbol|code)|stock\s+(?:code|ticker))\s*[:\-]\s*([A-Z]{4})\b/i;
 
-  const TICKER_VALUE_PATTERN = /^[A-Z]{4}$/;
+  const TICKER_VALUE_PATTERN = /^[A-Z][A-Z0-9]{2,9}$/;
 
   const COMPANY_NAME_LABEL_PATTERNS = [
     /^\s*nama\s+entitas\s*$/i,
@@ -125,6 +142,7 @@
     'Pinjaman bank jangka pendek': [
       'pinjaman bank jangka pendek',
       'utang bank jangka pendek',
+      'pinjaman yang diterima pihak ketiga',
       'pinjaman yang diterima'
     ],
     'Bagian lancar atas liabilitas jangka panjang': [
@@ -195,7 +213,12 @@
       'laba operasi',
       'rugi operasi'
     ],
-    'Beban keuangan': ['beban keuangan', 'biaya keuangan', 'beban bunga'],
+    'Beban keuangan': [
+      'beban keuangan',
+      'beban bunga dan keuangan',
+      'biaya keuangan',
+      'beban bunga'
+    ],
     'Keuntungan (kerugian) selisih kurs mata uang asing': [
       'keuntungan (kerugian) selisih kurs mata uang asing',
       'keuntungan (kerugian) selisih kurs',
@@ -259,7 +282,11 @@
       'jumlah arus kas bersih yang diperoleh dari (digunakan untuk) aktivitas investasi',
       'kas bersih dari aktivitas investasi'
     ],
-    'Pembayaran dividen': ['pembayaran dividen', 'dividen dibayar'],
+    'Pembayaran dividen': [
+      'pembayaran dividen dari aktivitas pendanaan',
+      'pembayaran dividen',
+      'dividen dibayar'
+    ],
     'Jumlah arus kas bersih yang diperoleh dari (digunakan untuk) aktivitas pendanaan': [
       'jumlah arus kas bersih yang diperoleh dari (digunakan untuk) aktivitas pendanaan',
       'kas bersih dari aktivitas pendanaan'
@@ -294,6 +321,154 @@
     'laba dari operasi yang dihentikan',
     'rugi dari operasi yang dihentikan',
     'jumlah laba (rugi) dari operasi yang dihentikan'
+  ];
+
+  const FINANCIAL_GROUP_NAMES = {
+    G1: 'Bank',
+    G2: 'Lembaga Pembiayaan',
+    G3: 'Perusahaan Efek / Manajer Investasi',
+    G4: 'Asuransi',
+    G5: 'Perusahaan Holding & Investasi'
+  };
+
+  const FINANCIAL_GROUP_RULES = {
+    G1: {
+      cashFromCf: true,
+      receivables: [
+        'pinjaman yang diberikan pihak ketiga',
+        'kredit yang diberikan pihak ketiga',
+        'piutang nasabah',
+        'kredit yang diberikan'
+      ],
+      financeCost: ['beban bunga', 'beban bunga dan keuangan', 'beban keuangan'],
+      capexNa: true,
+      revenueInterest: [
+        'pendapatan bunga',
+        'pendapatan bunga dan syariah',
+        'jumlah pendapatan bunga',
+        'pendapatan bunga bersih'
+      ],
+      revenueSharia: [
+        'pendapatan syariah',
+        'pendapatan pengelolaan dana oleh bank sebagai mudharib',
+        'pendapatan pengelolaan dana',
+        'pendapatan bagi hasil'
+      ]
+    },
+    G2: {
+      cashFromCf: true,
+      receivables: [
+        'piutang pembiayaan konsumen pihak ketiga',
+        'piutang pembiayaan pihak ketiga'
+      ],
+      financeCost: ['beban bunga dan keuangan', 'beban keuangan', 'beban bunga'],
+      capexNa: false,
+      revenueGroups: [
+        ['pendapatan bunga dan keuangan'],
+        ['pendapatan dari murabahah dan istishna', 'pendapatan margin murabahah'],
+        ['pendapatan dari bagi hasil'],
+        ['pendapatan dari pembiayaan konsumen', 'pendapatan pembiayaan konsumen'],
+        ['pendapatan dari sewa pembiayaan', 'pendapatan sewa pembiayaan'],
+        ['pendapatan administrasi'],
+        ['pendapatan dari provisi dan komisi'],
+        ['pendapatan dari anjak piutang']
+      ]
+    },
+    G3: {
+      cashFromCf: false,
+      receivables: ['piutang nasabah pihak ketiga', 'piutang nasabah'],
+      financeCost: ['beban bunga dan keuangan', 'beban keuangan', 'beban bunga'],
+      capexNa: false,
+      revenueGroups: [
+        [
+          'pendapatan kegiatan perantara perdagangan efek',
+          'pendapatan kegiatan perantara pedagang efek',
+          'pendapatan komisi'
+        ],
+        [
+          'pendapatan kegiatan penjamin emisi dan penjualan efek',
+          'pendapatan kegiatan penjamin emisi',
+          'pendapatan penjamin emisi efek'
+        ],
+        ['pendapatan atas pembiayaan transaksi nasabah'],
+        ['pendapatan kegiatan jasa manajer investasi', 'pendapatan jasa manajer investasi'],
+        [
+          'pendapatan kegiatan jasa penasihat keuangan',
+          'pendapatan jasa penasihat keuangan',
+          'pendapatan penasihat keuangan'
+        ]
+      ]
+    },
+    G4: {
+      cashFromCf: false,
+      receivables: null,
+      financeCost: ['beban bunga dan keuangan', 'beban keuangan', 'beban bunga'],
+      capexNa: false,
+      cashFromCustomers: ['penerimaan premi asuransi'],
+      revenueExact: [
+        'pendapatan dari premi asuransi',
+        'pendapatan premi bruto',
+        'pendapatan premi',
+        'pendapatan premi neto',
+        'pendapatan asuransi'
+      ]
+    },
+    G5: {
+      cashFromCf: true,
+      receivables: null,
+      financeCost: ['beban bunga', 'beban bunga dan keuangan', 'beban keuangan'],
+      capexNa: true,
+      revenueGroups: [
+        [
+          'keuntungan (kerugian) perubahan nilai wajar efek',
+          'keuntungan (kerugian) bersih atas investasi',
+          'keuntungan bersih atas investasi',
+          'kerugian bersih atas investasi'
+        ],
+        ['pendapatan dividen'],
+        ['pendapatan bunga']
+      ]
+    }
+  };
+
+  const FINANCIAL_BANK_BORROWINGS_EXACT = [
+    'pinjaman yang diterima pihak ketiga',
+    'utang bank',
+    'utang bank pihak ketiga',
+    'pinjaman yang diterima'
+  ];
+
+  const RETAINED_EARNINGS_COMPONENTS = [
+    'saldo laba yang telah ditentukan penggunaannya',
+    'saldo laba yang belum ditentukan penggunaannya',
+    'cadangan umum dan wajib',
+    'cadangan khusus'
+  ];
+
+  const BOND_EXACT_LABELS = [
+    'utang obligasi',
+    'hutang obligasi',
+    'utang obligasi jangka panjang',
+    'liabilitas jangka panjang atas utang obligasi',
+    'obligasi konversi'
+  ];
+
+  const SUKUK_EXACT_LABELS = [
+    'sukuk mudharabah',
+    'sukuk ijarah',
+    'sukuk wakalah',
+    'sukuk musyarakah',
+    'utang sukuk',
+    'sukuk',
+    'liabilitas jangka panjang atas sukuk'
+  ];
+
+  const TABARRU_LABELS = [
+    "jumlah dana tabarru'",
+    "dana tabarru'",
+    'jumlah dana tabarru',
+    'dana tabarru',
+    'akumulasi dana tabarru'
   ];
 
   const FINANCIAL_REVENUE_TAXONOMY = {
@@ -369,6 +544,7 @@
   ];
 
   const HOLDING_REVENUE_FALLBACK = [
+    'keuntungan (kerugian) perubahan nilai wajar efek',
     'keuntungan (kerugian) bersih atas investasi',
     'keuntungan bersih atas investasi',
     'kerugian bersih atas investasi',
@@ -383,6 +559,7 @@
 
   const BANKING_CASH_TARGETS = [
     'kas dan setara kas arus kas, akhir periode',
+    'kas dan setara kas pada akhir periode',
     'kas dan setara kas pada akhir tahun',
     'kas dan setara kas akhir periode'
   ];
@@ -434,7 +611,9 @@
     currentLongTermFallback: ['liabilitas jangka panjang yang jatuh tempo dalam satu tahun atas'],
     retainedEarningsFallback: [
       'saldo laba yang telah ditentukan penggunaannya',
-      'saldo laba yang belum ditentukan penggunaannya'
+      'saldo laba yang belum ditentukan penggunaannya',
+      'cadangan umum dan wajib',
+      'cadangan khusus'
     ],
     intangibleOverride: ['aset takberwujud selain goodwill', 'goodwill'],
     bondsOverride: [
@@ -584,6 +763,13 @@
     EPS_CONTINUING_LABELS,
     EPS_DISCONTINUED_LABELS,
     DISCONTINUED_OPS_PROFIT_LABELS,
+    FINANCIAL_GROUP_NAMES,
+    FINANCIAL_GROUP_RULES,
+    FINANCIAL_BANK_BORROWINGS_EXACT,
+    RETAINED_EARNINGS_COMPONENTS,
+    BOND_EXACT_LABELS,
+    SUKUK_EXACT_LABELS,
+    TABARRU_LABELS,
     FINANCIAL_REVENUE_TAXONOMY,
     MULTIFINANCE_PREFIXES,
     SECURITIES_GROUPS,
