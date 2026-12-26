@@ -88,18 +88,27 @@
 
   function bindSplitFillButton(btn) {
     if (!btn) return;
+    const isInteractive = () => !btn.disabled && !btn.classList.contains('is-gated');
     btn.addEventListener('pointerenter', (e) => {
-      if (e.pointerType !== 'touch' && !btn.disabled) btn.dataset.eaActive = 'true';
+      if (e.pointerType !== 'touch' && isInteractive()) btn.dataset.eaActive = 'true';
     });
     btn.addEventListener('pointerleave', () => {
-      btn.dataset.eaActive = String(btn.matches(':focus-visible') && !btn.disabled);
+      btn.dataset.eaActive = String(btn.matches(':focus-visible') && isInteractive());
     });
     btn.addEventListener('focus', () => {
-      if (!btn.disabled) btn.dataset.eaActive = 'true';
+      if (isInteractive()) btn.dataset.eaActive = 'true';
     });
     btn.addEventListener('blur', () => {
       btn.dataset.eaActive = 'false';
     });
+  }
+
+  function invalidateResultsOnQueueChange() {
+    els.progressWrap.hidden = true;
+    if (state.results.length > 0) {
+      state.results = [];
+      renderAllPreviews(null);
+    }
   }
 
   function updateSubmitState() {
@@ -137,6 +146,7 @@
       removeBtn.disabled = state.isProcessing;
       removeBtn.addEventListener('click', () => {
         state.files.splice(idx, 1);
+        invalidateResultsOnQueueChange();
         renderFileList();
         updateSubmitState();
       });
@@ -154,6 +164,7 @@
 
     const rejected = [];
     const duplicates = [];
+    let addedCount = 0;
 
     incoming.forEach((file) => {
       const lower = file.name.toLowerCase();
@@ -173,7 +184,12 @@
         return;
       }
       state.files.push(file);
+      addedCount++;
     });
+
+    if (addedCount > 0) {
+      invalidateResultsOnQueueChange();
+    }
 
     if (rejected.length > 0) {
       showStatus('error', `Berkas ditolak: ${rejected.join(', ')}.`);
@@ -248,6 +264,7 @@
           else state.selectedMetrics.delete(item.key);
           updateMetricCounts();
           updateSubmitState();
+          if (state.results.length > 0) renderAllPreviews(null);
         });
 
         const text = document.createElement('span');
@@ -279,6 +296,7 @@
         });
         updateMetricCounts();
         updateSubmitState();
+        if (state.results.length > 0) renderAllPreviews(null);
       });
 
       group.append(header, panel);
@@ -343,6 +361,7 @@
     });
     updateMetricCounts();
     updateSubmitState();
+    if (state.results.length > 0) renderAllPreviews(null);
   }
 
   function getOrderedSelectedMetrics() {
@@ -488,7 +507,6 @@
         `${state.results.length} dari ${state.files.length} berkas berhasil diekstrak.`
       );
       switchTab('results', false);
-      document.getElementById('resultsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     if (errors.length > 0) {
       showStatus('error', `Berkas gagal diproses: ${errors.join(' | ')}`);
@@ -534,6 +552,7 @@
     els.clearFilesBtn.addEventListener('click', () => {
       state.files = [];
       clearStatus();
+      invalidateResultsOnQueueChange();
       renderFileList();
     });
 

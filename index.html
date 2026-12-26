@@ -164,6 +164,10 @@
                 </div>
 
                 <div id="metricsAccordionContainer" class="metrics-accordion"></div>
+                <div id="metricSearchEmpty" class="metric-search-empty" role="status" hidden>
+                  <p class="metric-search-empty-text">Tidak ada metrik yang cocok.</p>
+                  <button type="button" id="resetMetricSearchBtn" class="ghost-btn">Reset pencarian</button>
+                </div>
               </div>
             </section>
           </div>
@@ -244,13 +248,13 @@
               </button>
 
               <div class="secondary-actions">
-                <button type="button" id="exportQuickBtn" class="secondary-btn magnetic-btn" disabled>
+                <button type="button" id="exportQuickBtn" class="secondary-btn magnetic-btn" title="Unduh hasil_ekstraksi.xlsx" disabled>
                   <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M10 3v10"></path>
                     <path d="m6 9 4 4 4-4"></path>
                     <path d="M4 16h12"></path>
                   </svg>
-                  <span>Ekspor</span>
+                  <span id="exportQuickLabel">Ekspor</span>
                 </button>
                 <button type="button" id="previewBtn" class="secondary-btn magnetic-btn">
                   <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -310,16 +314,16 @@
       <div class="modal-head">
         <div class="modal-title-group">
           <h2 id="resultsHeading" class="card-title">Pratinjau &amp; Ekspor</h2>
-          <p id="resultsMeta" class="section-caption">Menunggu unggahan berkas</p>
+          <p id="resultsMeta" class="section-caption">Belum ada berkas yang diekstrak</p>
         </div>
         <div class="modal-actions">
-          <button type="button" id="downloadBtn" class="ea-split-fill download-cta magnetic-btn" disabled>
+          <button type="button" id="downloadBtn" class="ea-split-fill download-cta magnetic-btn" title="Unduh hasil_ekstraksi.xlsx" disabled>
             <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10 3v10"></path>
               <path d="m6 9 4 4 4-4"></path>
               <path d="M4 16h12"></path>
             </svg>
-            <span>Unduh Excel (.xlsx)</span>
+            <span id="downloadBtnLabel">Unduh Excel (.xlsx)</span>
           </button>
           <button type="button" id="closePreviewBtn" class="icon-close-btn" aria-label="Tutup pratinjau">
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">

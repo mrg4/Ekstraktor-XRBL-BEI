@@ -236,10 +236,8 @@ body {
   gap: 9px;
   padding: 7px 13px;
   border-radius: 999px;
-  background: rgba(15, 19, 27, 0.64);
+  background: rgba(14, 19, 28, 0.92);
   border: 1px solid var(--border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   user-select: none;
 }
@@ -250,7 +248,6 @@ body {
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.65);
 }
 
 .status-pulse::after {
@@ -258,8 +255,23 @@ body {
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  border: 1px solid rgba(52, 211, 153, 0.55);
-  animation: dotPing 2.4s ease-out infinite;
+  border: 1px solid rgba(52, 211, 153, 0.6);
+  opacity: 0;
+}
+
+/* Status dot pulses only while actively processing; ambient canvas pauses to protect parsing frame budget */
+body[data-busy="true"] .status-pulse {
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.65);
+}
+
+body[data-busy="true"] .status-pulse::after {
+  animation: dotPing 1.8s ease-out infinite;
+}
+
+body[data-busy="true"] .aurora-mesh,
+body[data-busy="true"] .ring-group,
+body[data-busy="true"] .card-rim {
+  animation-play-state: paused;
 }
 
 @keyframes dotPing {
@@ -304,14 +316,12 @@ body {
   z-index: 20;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   border: 1px solid var(--border);
-  background: rgba(15, 19, 27, 0.58);
+  background: rgba(14, 19, 28, 0.9);
   color: var(--ink-subtle);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   text-decoration: none;
   transition:
     color 200ms ease,
@@ -385,6 +395,18 @@ body {
 
 .toast-stack::-webkit-scrollbar {
   display: none;
+}
+
+/* Move toasts to bottom-center while Preview modal is open so .modal-head is never obscured */
+body[data-modal-open="true"] .toast-stack {
+  top: auto;
+  bottom: 20px;
+}
+
+.banner.is-leaving {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transition: opacity 200ms ease, transform 200ms ease;
 }
 
 .status-area {
@@ -561,10 +583,8 @@ body {
   margin-top: 6px;
   padding: 13px 20px;
   border-radius: 14px;
-  background: rgba(15, 19, 27, 0.56);
+  background: rgba(14, 19, 28, 0.86);
   border: 1px solid var(--border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
@@ -636,22 +656,21 @@ body {
   /* Right overlap tucks seamlessly behind the rounded left edge of Berkas Laporan */
   padding-right: 24px;
   border-radius: var(--radius-card) 0 0 var(--radius-card);
-  background: rgba(11, 15, 22, 0.97);
-  backdrop-filter: blur(28px) saturate(140%);
-  -webkit-backdrop-filter: blur(28px) saturate(140%);
+  background: #0b0f17;
   border: 1px solid var(--border-strong);
   border-right: 0;
   box-shadow: var(--shadow-drawer-closed);
+  will-change: transform;
   /* Closed: only the 46px left handle strip peeks out from behind the main card */
-  transform: translateX(-46px);
+  transform: translate3d(-46px, 0, 0);
   transition:
-    transform 520ms var(--ease-spring),
-    box-shadow 360ms ease;
+    transform 500ms var(--ease-spring),
+    box-shadow 340ms ease;
 }
 
 .workspace-shell[data-drawer-open="true"] .drawer-cluster {
   /* Open: entire drawer + handle slide out together, keeping 24px tucked behind rounded edge */
-  transform: translateX(calc(-100% + 24px));
+  transform: translate3d(calc(-100% + 24px), 0, 0);
   box-shadow: var(--shadow-drawer-open);
 }
 
@@ -712,7 +731,9 @@ body {
   align-items: center;
   gap: 5px;
   writing-mode: vertical-rl;
-  transform: rotate(180deg);
+  transform: rotate(180deg) translateZ(0);
+  backface-visibility: hidden;
+  text-rendering: geometricPrecision;
   font-family: var(--font-display);
   font-size: 12.5px;
   font-weight: 600;
@@ -780,15 +801,17 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
   padding: 22px 24px 24px;
-  background: var(--surface-glass);
-  backdrop-filter: blur(26px) saturate(145%);
-  -webkit-backdrop-filter: blur(26px) saturate(145%);
+  background: #0e131c;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card-front);
   overflow: hidden;
+}
+
+.upload-card:has(.progress-wrap:not([hidden])) {
+  gap: 11px;
 }
 
 /* Specular rim sweep along top edge of main card */
@@ -874,14 +897,14 @@ body {
   cursor: pointer;
   overflow: hidden;
   transition:
-    flex-grow 380ms var(--ease-expo),
-    min-height 380ms var(--ease-expo),
-    padding 320ms var(--ease-expo),
-    gap 240ms ease,
-    border-color 220ms ease,
-    background-color 220ms ease,
-    transform 280ms var(--ease-spring),
-    box-shadow 260ms ease;
+    border-color 200ms ease,
+    background-color 200ms ease,
+    transform 260ms var(--ease-spring),
+    box-shadow 240ms ease;
+}
+
+.dropzone.is-dragover * {
+  pointer-events: none;
 }
 
 .dropzone-plus-svg {
@@ -1057,7 +1080,7 @@ body {
   display: none;
   flex-direction: column;
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 88px;
   max-height: none;
   overflow: hidden;
 }
@@ -1122,8 +1145,12 @@ body {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-elevated);
-  animation: listPop 320ms var(--ease-spring);
   transition: border-color 160ms ease, transform 220ms var(--ease-spring);
+}
+
+.file-item.is-entering {
+  animation: listPop 300ms var(--ease-spring) both;
+  animation-delay: calc(var(--stagger-i, 0) * 36ms);
 }
 
 .file-item:hover {
@@ -1158,9 +1185,9 @@ body {
 }
 
 .file-remove-btn {
-  min-width: 44px;
-  min-height: 36px;
-  padding: 0 10px;
+  min-width: 48px;
+  min-height: 38px;
+  padding: 0 11px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -1391,6 +1418,13 @@ body {
   cursor: not-allowed;
 }
 
+.secondary-btn.is-export-confirmed,
+.download-cta.is-export-confirmed {
+  border-color: var(--accent-bright);
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+}
+
 /* Prerequisite click-nudge keyframes (Effect Atlas out-expo & damped spring curves) */
 .dropzone.is-nudge-shake {
   animation: dropzoneNudge 480ms var(--ease-expo);
@@ -1560,8 +1594,8 @@ body {
   background: transparent;
   color: var(--accent-bright);
   border: 0;
-  min-height: 30px;
-  padding: 0 6px;
+  min-height: 34px;
+  padding: 0 10px;
 }
 
 .text-btn:hover {
@@ -1607,6 +1641,37 @@ body {
 .text-input:focus {
   border-color: var(--accent-bright);
   box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14);
+}
+
+.text-input::-webkit-search-cancel-button,
+.text-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.metric-search-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 26px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  text-align: center;
+  animation: fadeDown 200ms var(--ease-expo);
+}
+
+.metric-search-empty[hidden] {
+  display: none;
+}
+
+.metric-search-empty-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
 }
 
 .search-clear {
@@ -1690,8 +1755,10 @@ body {
 }
 
 .cat-count {
+  margin-left: auto;
+  padding-left: 6px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1749,12 +1816,50 @@ body {
 }
 
 .metric-option input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  margin: 2px 0 0;
-  accent-color: var(--accent);
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  border-radius: 4.5px;
+  border: 1.5px solid rgba(154, 166, 184, 0.48);
+  background: rgba(15, 20, 29, 0.92);
+  display: grid;
+  place-content: center;
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 200ms var(--ease-spring);
+}
+
+.metric-option:hover input[type="checkbox"]:not(:checked) {
+  border-color: rgba(154, 166, 184, 0.78);
+}
+
+.metric-option input[type="checkbox"]::before {
+  content: "";
+  width: 9px;
+  height: 5px;
+  margin-top: -1px;
+  border-left: 2px solid var(--accent-ink);
+  border-bottom: 2px solid var(--accent-ink);
+  transform: rotate(-45deg) scale(0);
+  transition: transform 200ms var(--ease-spring);
+}
+
+.metric-option input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+}
+
+.metric-option input[type="checkbox"]:checked::before {
+  transform: rotate(-45deg) scale(1);
+}
+
+.metric-option input[type="checkbox"]:active {
+  transform: scale(0.88);
 }
 
 .metric-label-text {
@@ -2031,6 +2136,10 @@ body {
   white-space: nowrap;
 }
 
+.data-table thead th.col-num {
+  text-align: right;
+}
+
 .data-table tbody tr:nth-child(even) td {
   background: rgba(255, 255, 255, 0.018);
 }
@@ -2065,9 +2174,49 @@ body {
 }
 
 .col-company {
-  min-width: 210px;
-  max-width: 270px;
+  min-width: 190px;
+  max-width: 240px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 769px) {
+  #tabPanelResults .col-company {
+    width: 220px;
+    min-width: 220px;
+    max-width: 220px;
+    box-shadow: none;
+  }
+
+  #tabPanelResults .col-ticker {
+    position: sticky;
+    left: 220px;
+    z-index: 2;
+    background: #0f131b;
+    box-shadow: 1px 0 0 var(--border), 6px 0 14px rgba(0, 0, 0, 0.3);
+  }
+
+  #tabPanelResults thead th.col-ticker {
+    z-index: 4;
+    background: #1c2432;
+  }
+
+  #tabPanelResults tbody tr:nth-child(even) td.col-ticker {
+    background: #121720;
+  }
+
+  #tabPanelResults tbody tr:hover td.col-ticker {
+    background: #142622;
+  }
+}
+
+@media (max-width: 768px) {
+  .col-company {
+    min-width: 136px;
+    max-width: 164px;
+  }
 }
 
 .col-ticker,
@@ -2105,8 +2254,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 26px;
-  padding: 2px 8px;
+  min-height: 30px;
+  padding: 3px 9px;
   border: 1px solid var(--warn-border);
   border-radius: var(--radius-tag);
   background: var(--warn-bg);
@@ -2115,10 +2264,15 @@ body {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+  transition: background-color 150ms ease, transform 160ms var(--ease-spring);
 }
 
 .na-link:hover {
   background: #3d2d0f;
+}
+
+.na-link:active {
+  transform: scale(0.94);
 }
 
 .yoy-badge {
@@ -2274,10 +2428,11 @@ input:focus-visible,
   .upload-card {
     width: 100%;
     max-width: none;
-    height: min(432px, calc(100dvh - 268px));
-    min-height: 296px;
+    height: auto;
+    max-height: min(468px, calc(100dvh - 236px));
+    min-height: 0;
     padding: 18px;
-    gap: 12px;
+    gap: 11px;
   }
 
   .dropzone {
@@ -2370,6 +2525,18 @@ input:focus-visible,
   }
 }
 
+@media (pointer: coarse) {
+  .file-remove-btn,
+  .text-btn,
+  .ghost-btn,
+  .cat-toggle-btn,
+  .search-clear,
+  .toast-close {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aurora-mesh,
   .ring-group,
@@ -2390,7 +2557,25 @@ input:focus-visible,
   .ea-split-fill::after,
   .ea-arrow-slot,
   .banner,
+  .banner.is-leaving,
+  .dropzone,
+  .dropzone-icon,
+  .queue-section,
   .file-item,
+  .file-item.is-entering,
+  .file-remove-btn,
+  .secondary-btn,
+  .ghost-btn,
+  .text-btn,
+  .cat-toggle-btn,
+  .toast-close,
+  .icon-close-btn,
+  .na-link,
+  .animated-num,
+  .metric-search-empty,
+  .metric-option input[type="checkbox"],
+  .metric-option input[type="checkbox"]::before,
+  .batch-progress::-webkit-progress-value,
   .accordion-panel,
   .tab-panel,
   .rd-spent,
@@ -2426,6 +2611,8 @@ input:focus-visible,
 
   .btn-spinner {
     animation: none;
+    border-color: rgba(6, 18, 14, 0.35);
     border-top-color: var(--accent-ink);
+    border-right-color: var(--accent-ink);
   }
 }
