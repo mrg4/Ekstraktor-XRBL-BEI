@@ -120,6 +120,7 @@
 
   function renderFileList() {
     els.fileList.textContent = '';
+    const frag = document.createDocumentFragment();
     state.files.forEach((file, idx) => {
       const li = document.createElement('li');
       li.className = 'file-item';
@@ -152,8 +153,9 @@
       });
 
       li.append(meta, removeBtn);
-      els.fileList.append(li);
+      frag.append(li);
     });
+    els.fileList.append(frag);
     updateSubmitState();
   }
 
@@ -440,11 +442,15 @@
     }
   }
 
-  function microYield() {
+  function yieldToEventLoop() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function yieldForInitialPaint() {
     if (typeof requestAnimationFrame === 'function' && !document.hidden) {
       return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
     }
-    return new Promise((resolve) => setTimeout(resolve, 0));
+    return yieldToEventLoop();
   }
 
   async function processBatch() {
@@ -463,34 +469,69 @@
       return;
     }
 
+    const totalFiles = state.files.length;
     state.isProcessing = true;
     state.results = [];
     els.btnSpinner.hidden = false;
     els.btnLabel.textContent = 'Memproses...';
     els.progressWrap.hidden = false;
     els.batchProgress.value = 0;
-    els.batchProgress.max = state.files.length;
-    els.progressText.textContent = `0 / ${state.files.length}`;
+    els.batchProgress.max = totalFiles;
+    els.progressText.textContent = `0 / ${totalFiles}`;
     updateSubmitState();
     renderFileList();
 
+    // Allow the browser to paint the loading state before synchronous SheetJS work begins.
+    await yieldForInitialPaint();
+
     const errors = [];
 
-    for (let i = 0; i < state.files.length; i++) {
+    // Strictly sequential one-by-one extraction with aggressive memory release per file.
+    for (let i = 0; i < totalFiles; i++) {
       const file = state.files[i];
-      els.progressLabel.textContent = `Membaca ${file.name}`;
-      await microYield();
+      const fileName = file && file.name ? file.name : `Berkas #${i + 1}`;
+      els.progressLabel.textContent = `Membaca ${fileName}`;
+
+      let buffer = null;
+      let bytes = null;
+      let wb = null;
 
       try {
-        const buffer = await file.arrayBuffer();
-        const extracted = P.extractFromArrayBuffer(buffer, file.name, window.XLSX);
+        buffer = await file.arrayBuffer();
+        bytes = new Uint8Array(buffer);
+        buffer = null;
+
+        wb = window.XLSX.read(bytes, P.XLSX_READ_OPTIONS);
+        bytes = null;
+
+        if (!wb || !Array.isArray(wb.SheetNames) || wb.SheetNames.length === 0) {
+          throw new Error('Berkas Excel kosong atau tidak memiliki lembar kerja yang valid.');
+        }
+
+        const extracted = P.extractWorkbook(wb, fileName, window.XLSX);
         state.results.push(extracted);
       } catch (err) {
-        errors.push(`${file.name}: ${err && err.message ? err.message : 'Gagal membaca berkas.'}`);
+        const errMsg = err && err.message ? err.message : 'Gagal membaca berkas.';
+        errors.push(`${fileName}: ${errMsg}`);
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn(`[BATCH SKIP] ${fileName}:`, err);
+        }
+      } finally {
+        if (wb) {
+          if (typeof P.releaseWorkbookMemory === 'function') {
+            P.releaseWorkbookMemory(wb);
+          }
+          wb = null;
+        }
+        bytes = null;
+        buffer = null;
       }
 
       els.batchProgress.value = i + 1;
-      els.progressText.textContent = `${i + 1} / ${state.files.length}`;
+      els.progressText.textContent = `${i + 1} / ${totalFiles}`;
+
+      // Yield back to event loop after each file so UI updates paint and GC reclaims heap.
+      await yieldToEventLoop();
     }
 
     state.isProcessing = false;
@@ -504,12 +545,16 @@
     if (state.results.length > 0) {
       showStatus(
         'ok',
-        `${state.results.length} dari ${state.files.length} berkas berhasil diekstrak.`
+        `${state.results.length} dari ${totalFiles} berkas berhasil diekstrak.`
       );
       switchTab('results', false);
     }
     if (errors.length > 0) {
-      showStatus('error', `Berkas gagal diproses: ${errors.join(' | ')}`);
+      const previewErrors =
+        errors.length > 6
+          ? `${errors.slice(0, 6).join(' | ')} (+${errors.length - 6} berkas lainnya)`
+          : errors.join(' | ');
+      showStatus('error', `Berkas gagal diproses: ${previewErrors}`);
     }
   }
 

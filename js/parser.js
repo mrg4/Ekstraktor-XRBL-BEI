@@ -6,6 +6,43 @@
       ? require('./config.js')
       : global.IDXExtractor.Config;
 
+  const XLSX_READ_OPTIONS = Object.freeze({
+    type: 'array',
+    cellFormula: false,
+    cellHTML: false,
+    cellStyles: false,
+    cellNF: false,
+    cellText: false
+  });
+
+  function releaseWorkbookMemory(wb) {
+    if (!wb || typeof wb !== 'object') return;
+    if (wb.Sheets && typeof wb.Sheets === 'object') {
+      const sheetKeys = Object.keys(wb.Sheets);
+      for (let i = 0; i < sheetKeys.length; i++) {
+        const ws = wb.Sheets[sheetKeys[i]];
+        if (ws && typeof ws === 'object') {
+          const cellKeys = Object.keys(ws);
+          for (let c = 0; c < cellKeys.length; c++) {
+            delete ws[cellKeys[c]];
+          }
+        }
+        delete wb.Sheets[sheetKeys[i]];
+      }
+      wb.Sheets = null;
+    }
+    if (Array.isArray(wb.SheetNames)) {
+      wb.SheetNames.length = 0;
+      wb.SheetNames = null;
+    }
+    wb.Strings = null;
+    wb.SSF = null;
+    wb.Styles = null;
+    wb.Workbook = null;
+    wb.Custprops = null;
+    wb.Props = null;
+  }
+
   function normalizeText(value) {
     if (value === null || value === undefined) return '';
     return String(value).replace(/\u00a0/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -1042,7 +1079,32 @@
     return false;
   }
 
-  function findClosestNatureRow(rows, keywords, multiplier) {
+  const EXPENSE_LINE_START_REGEX =
+    /^(beban|biaya|pengeluaran|penyusutan|amortisasi|imbalan|gaji|upah)\b/i;
+  const REVENUE_INCOME_POLARITY_REGEX =
+    /\b(pendapatan|penjualan|penghasilan|keuntungan|laba|revenue|income|gain)\b/i;
+
+  function isExpenseMetric(metric) {
+    const norm = normalizeText(metric);
+    return (
+      norm.startsWith('beban ') ||
+      norm.startsWith('biaya ') ||
+      norm.includes('beban penjualan') ||
+      norm.includes('beban umum') ||
+      norm.includes('beban keuangan')
+    );
+  }
+
+  function isCompatibleNatureCandidate(metric, normalizedLabel) {
+    if (!normalizedLabel) return false;
+    if (isExpenseMetric(metric)) {
+      if (EXPENSE_LINE_START_REGEX.test(normalizedLabel)) return true;
+      if (REVENUE_INCOME_POLARITY_REGEX.test(normalizedLabel)) return false;
+    }
+    return true;
+  }
+
+  function findClosestNatureRow(rows, keywords, multiplier, metric) {
     let best = null;
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
@@ -1050,6 +1112,7 @@
       const label = typeof row[0] === 'string' ? row[0].trim() : '';
       if (!label) continue;
       const norm = normalizeText(label);
+      if (metric && !isCompatibleNatureCandidate(metric, norm)) continue;
       if (keywords.some((kw) => norm.includes(kw))) {
         const { value } = readNumericAtCell(row, 0, null);
         if (value !== null && value !== 0) {
@@ -1061,6 +1124,68 @@
       }
     }
     return best;
+  }
+
+  function getMetricPresenceLabels(metric, sectorPrefix) {
+    if (metric === C.REVENUE_PY_KEY) {
+      if (sectorPrefix === '4') {
+        return [
+          ...C.FINANCIAL_REVENUE_TAXONOMY.banking,
+          ...C.FINANCIAL_REVENUE_TAXONOMY.sharia,
+          ...C.FINANCIAL_REVENUE_TAXONOMY.insurance,
+          ...C.FINANCIAL_REVENUE_TAXONOMY.insurance_invest,
+          ...C.FINANCIAL_REVENUE_TAXONOMY.multifinance,
+          ...C.FINANCIAL_REVENUE_TAXONOMY.securities,
+          'jumlah pendapatan operasional',
+          'pendapatan operasional',
+          'pendapatan usaha'
+        ];
+      }
+      if (sectorPrefix === '7') {
+        return [
+          ...C.DIRE_REVENUE_TAXONOMY.sewa,
+          ...C.DIRE_REVENUE_TAXONOMY.dividen,
+          ...C.DIRE_REVENUE_TAXONOMY.bunga
+        ];
+      }
+      return [
+        ...(C.INCOME_STATEMENT_MAPPING[C.REVENUE_KEY] || []),
+        ...C.NON_FINANCIAL_REVENUE_FALLBACK,
+        ...C.HOLDING_REVENUE_FALLBACK
+      ];
+    }
+    if (C.INCOME_STATEMENT_MAPPING[metric]) {
+      return [...C.INCOME_STATEMENT_MAPPING[metric], metric];
+    }
+    if (C.CASH_FLOW_MAPPING[metric]) {
+      return [...C.CASH_FLOW_MAPPING[metric], metric];
+    }
+    if (C.BALANCE_SHEET_MAPPING[metric]) {
+      return [...C.BALANCE_SHEET_MAPPING[metric], metric];
+    }
+    return [metric];
+  }
+
+  function hasMetricLabelInRowsList(metric, rowsList, sectorPrefix) {
+    if (!Array.isArray(rowsList) || rowsList.length === 0) return false;
+    const labels = getMetricPresenceLabels(metric, sectorPrefix);
+    const matchKey = metric === C.REVENUE_PY_KEY ? C.REVENUE_KEY : metric;
+    for (let s = 0; s < rowsList.length; s++) {
+      const rows = rowsList[s];
+      if (!Array.isArray(rows) || rows.length === 0) continue;
+      if (hasExactLabelInSheet(rows, labels)) return true;
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < row.length; c++) {
+          if (typeof row[c] !== 'string') continue;
+          const norm = normalizeText(row[c]);
+          if (!norm) continue;
+          if (isTargetMatch(matchKey, labels, norm)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   function inspectEquityDividends(eqRows, multiplier) {
@@ -1156,6 +1281,9 @@
       isByNature,
       activeIsRows,
       primaryBsRows,
+      bsRowsList,
+      isRowsList,
+      cfRowsList,
       normalized,
       capexNetValue,
       mataUang,
@@ -1221,7 +1349,7 @@
         const citeKeywords = C.BY_NATURE_CITE_KEYWORDS[metric];
         let detail = '';
         if (citeKeywords) {
-          const hit = findClosestNatureRow(activeIsRows, citeKeywords, ctx.multiplier);
+          const hit = findClosestNatureRow(activeIsRows, citeKeywords, ctx.multiplier, metric);
           if (hit) {
             detail = ` Pos terdekat yang dilaporkan adalah "${hit.label}" sebesar ${fmtCurr(hit.value, mataUang)}.`;
           }
@@ -1235,14 +1363,18 @@
       }
     }
 
-    // R4: Label tepat ada di laporan laba rugi tetapi nilainya kosong
-    if (C.INCOME_STATEMENT_MAPPING[metric]) {
-      const labels = [...C.INCOME_STATEMENT_MAPPING[metric], metric];
-      if (hasExactLabelInSheet(activeIsRows, labels)) {
+    // R4: Pos laba rugi (termasuk pendapatan periode pembanding) ada di laporan tetapi nilainya kosong
+    if (metric === C.REVENUE_PY_KEY || C.INCOME_STATEMENT_MAPPING[metric]) {
+      const targetIsList = isRowsList && isRowsList.length > 0 ? isRowsList : [activeIsRows];
+      if (hasMetricLabelInRowsList(metric, targetIsList, sectorPrefix)) {
+        const periodPhrase =
+          metric === C.REVENUE_PY_KEY
+            ? `periode pembanding untuk ${periode}`
+            : periode;
         return {
-          jenisAlasan: 'Tidak dilaporkan terpisah oleh emiten',
+          jenisAlasan: 'Pos ada tetapi kosong pada periode berjalan',
           penjelasan: sanitizeExplanation(
-            `Emiten mencantumkan pos ${metric} tanpa nilai pada ${periode}.`
+            `Pos ${metric} tercantum pada laporan laba rugi, tetapi nilainya kosong pada ${periodPhrase}.`
           )
         };
       }
@@ -1296,16 +1428,41 @@
       };
     }
 
-    // R9: Fallback netral
-    const neutral = sanitizeExplanation(
-      `Pos ${metric} tidak ditemukan pada laporan keuangan ${periode}.`
+    // State B (Arus Kas): Pos arus kas ada di laporan tetapi kosong pada periode berjalan
+    if (C.CASH_FLOW_MAPPING[metric]) {
+      if (hasMetricLabelInRowsList(metric, cfRowsList, sectorPrefix)) {
+        return {
+          jenisAlasan: 'Pos ada tetapi kosong pada periode berjalan',
+          penjelasan: sanitizeExplanation(
+            `Pos ${metric} tercantum pada laporan arus kas, tetapi nilainya kosong pada ${periode}.`
+          )
+        };
+      }
+    }
+
+    // State B (Neraca): Pos neraca lainnya ada di laporan tetapi kosong pada periode berjalan
+    if (C.BALANCE_SHEET_MAPPING[metric]) {
+      const targetBsList = bsRowsList && bsRowsList.length > 0 ? bsRowsList : [primaryBsRows];
+      if (hasMetricLabelInRowsList(metric, targetBsList, sectorPrefix)) {
+        return {
+          jenisAlasan: 'Pos ada tetapi kosong pada periode berjalan',
+          penjelasan: sanitizeExplanation(
+            `Pos ${metric} tercantum pada laporan posisi keuangan, tetapi nilainya kosong pada ${periode}.`
+          )
+        };
+      }
+    }
+
+    // State A: Pos tidak ada di laporan (label/pos tidak ditemukan pada laporan target)
+    const missingMsg = sanitizeExplanation(
+      `Pos ${metric} tidak ada pada laporan keuangan ${periode}.`
     );
     if (typeof console !== 'undefined' && console.info) {
-      console.info(`[QA N/A LOG] ${ticker} - ${metric}: ${neutral}`);
+      console.info(`[QA N/A LOG] ${ticker} - ${metric}: ${missingMsg}`);
     }
     return {
-      jenisAlasan: 'Tidak ditemukan di laporan',
-      penjelasan: neutral
+      jenisAlasan: 'Pos tidak ada di laporan',
+      penjelasan: missingMsg
     };
   }
 
@@ -1516,6 +1673,7 @@
       return rowCache.get(cacheKey);
     };
 
+    try {
     const detectedPrefix = detectSectorPrefix(sheetNames);
     const isSupportedSector = C.SUPPORTED_SECTOR_PREFIXES.includes(detectedPrefix);
     const sectorPrefix = isSupportedSector ? detectedPrefix : '1';
@@ -1589,8 +1747,8 @@
         }
       }
     }
-    const activeIsRows = getRows(activeIsSheetName);
-    const eqRows = getRows(isDetect.eqSheet);
+    let activeIsRows = getRows(activeIsSheetName);
+    let eqRows = getRows(isDetect.eqSheet);
 
     // Prefix-sum parent aggregations.
     if (!rawMetrics['Bagian lancar atas liabilitas jangka panjang']) {
@@ -1902,12 +2060,31 @@
     const danaSyirkahNorm = danaSyirkah * dei.multiplier;
     const equityDiv = inspectEquityDividends(eqRows, dei.multiplier);
 
+    const bsRowsList = [];
+    for (let i = 0; i < routing.bs.length; i++) {
+      const sheets = findSheetsByCode(sheetNames, routing.bs[i]);
+      for (let s = 0; s < sheets.length; s++) {
+        bsRowsList.push(getRows(sheets[s]));
+      }
+    }
+    const isRowsList = isSheetCandidates.map((s) => getRows(s));
+    const cfRowsList = [];
+    for (let i = 0; i < routing.cf.length; i++) {
+      const sheets = findSheetsByCode(sheetNames, routing.cf[i]);
+      for (let s = 0; s < sheets.length; s++) {
+        cfRowsList.push(getRows(sheets[s]));
+      }
+    }
+
     const naExplanations = {};
     const naCtx = {
       sectorPrefix,
       isByNature: isDetect.isByNature,
       activeIsRows,
       primaryBsRows,
+      bsRowsList,
+      isRowsList,
+      cfRowsList,
       normalized,
       capexNetValue,
       mataUang: dei.mataUang,
@@ -1939,6 +2116,22 @@
 
     validation.info = infoFlags;
 
+    // Explicitly release temporary sheet row caches and references so GC reclaims RAM immediately.
+    naCtx.activeIsRows = null;
+    naCtx.primaryBsRows = null;
+    naCtx.bsRowsList = null;
+    naCtx.isRowsList = null;
+    naCtx.cfRowsList = null;
+    bsRowsList.length = 0;
+    isRowsList.length = 0;
+    cfRowsList.length = 0;
+    primaryBsRows = null;
+    activeIsRows = null;
+    eqRows = null;
+    isSheetCandidates.length = 0;
+    rowCache.clear();
+    normalizedSheetMap.clear();
+
     return {
       filename,
       companyName,
@@ -1960,6 +2153,10 @@
       catatanEmiten,
       validation
     };
+    } finally {
+      rowCache.clear();
+      normalizedSheetMap.clear();
+    }
   }
 
   function extractFromArrayBuffer(arrayBuffer, filename, xlsxLib) {
@@ -1969,14 +2166,28 @@
         'Pustaka SheetJS (XLSX) belum berhasil dimuat dari CDN. Periksa koneksi internet lalu muat ulang halaman.'
       );
     }
-    const wb = lib.read(new Uint8Array(arrayBuffer), { type: 'array' });
-    if (!wb || !Array.isArray(wb.SheetNames) || wb.SheetNames.length === 0) {
-      throw new Error('Berkas Excel kosong atau tidak memiliki lembar kerja yang valid.');
+    let bytes = new Uint8Array(arrayBuffer);
+    arrayBuffer = null;
+    let wb = null;
+    try {
+      wb = lib.read(bytes, XLSX_READ_OPTIONS);
+      bytes = null;
+      if (!wb || !Array.isArray(wb.SheetNames) || wb.SheetNames.length === 0) {
+        throw new Error('Berkas Excel kosong atau tidak memiliki lembar kerja yang valid.');
+      }
+      return extractWorkbook(wb, filename, lib);
+    } finally {
+      if (wb) {
+        releaseWorkbookMemory(wb);
+        wb = null;
+      }
+      bytes = null;
     }
-    return extractWorkbook(wb, filename, lib);
   }
 
   const PARSER = {
+    XLSX_READ_OPTIONS,
+    releaseWorkbookMemory,
     normalizeText,
     normalizeCompact,
     normalizeSheetName,
