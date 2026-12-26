@@ -12,6 +12,8 @@
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const isReduced = () => reducedMotionQuery.matches;
+  const mobileQuery = window.matchMedia('(max-width: 768px)');
+  const isMobile = () => mobileQuery.matches;
 
   let setDrawerOpenRef = null;
   let resumeAmbientRef = null;
@@ -170,32 +172,103 @@
     const cluster = document.getElementById('drawerCluster');
     const handle = document.getElementById('metricsHandle');
     const drawer = document.getElementById('metricsSection');
-    if (!shell || !handle || !drawer) return;
+    if (!shell || !cluster || !handle || !drawer) return;
+
+    let mobileSlideTimer = 0;
+
+    function clearMobileSlideInline() {
+      if (mobileSlideTimer) {
+        window.clearTimeout(mobileSlideTimer);
+        mobileSlideTimer = 0;
+      }
+      delete shell.dataset.drawerClosing;
+      cluster.style.removeProperty('transition');
+      cluster.style.removeProperty('transform');
+    }
 
     function setOpen(open, focusSearch) {
-      shell.dataset.drawerOpen = String(open);
-      handle.setAttribute('aria-expanded', String(open));
-      drawer.setAttribute('aria-hidden', String(!open));
-      drawer.inert = !open;
-      if (open && focusSearch) {
-        const search = document.getElementById('metricSearch');
-        if (search) {
-          window.setTimeout(
-            () => search.focus({ preventScroll: true }),
-            isReduced() ? 0 : 180
-          );
+      if (!isMobile()) {
+        clearMobileSlideInline();
+        shell.dataset.drawerOpen = String(open);
+        handle.setAttribute('aria-expanded', String(open));
+        drawer.setAttribute('aria-hidden', String(!open));
+        drawer.inert = !open;
+        if (open && focusSearch) {
+          const search = document.getElementById('metricSearch');
+          if (search) {
+            window.setTimeout(
+              () => search.focus({ preventScroll: true }),
+              isReduced() ? 0 : 180
+            );
+          }
         }
+        return;
       }
+
+      // Mobile (<= 768px): unified vertical pull-out card sliding downward beneath Berkas Laporan.
+      clearMobileSlideInline();
+
+      if (open) {
+        shell.dataset.drawerOpen = 'true';
+        handle.setAttribute('aria-expanded', 'true');
+        drawer.setAttribute('aria-hidden', 'false');
+        drawer.inert = false;
+
+        if (!isReduced()) {
+          const h = drawer.offsetHeight;
+          if (h > 0) {
+            cluster.style.transition = 'none';
+            cluster.style.transform = `translate3d(0, ${-h}px, 0)`;
+            void cluster.offsetHeight;
+            cluster.style.transition = 'transform 460ms var(--ease-spring)';
+            cluster.style.transform = 'translate3d(0, 0, 0)';
+            mobileSlideTimer = window.setTimeout(clearMobileSlideInline, 480);
+          }
+        }
+        return;
+      }
+
+      if (isReduced() || shell.dataset.drawerOpen !== 'true') {
+        shell.dataset.drawerOpen = 'false';
+        handle.setAttribute('aria-expanded', 'false');
+        drawer.setAttribute('aria-hidden', 'true');
+        drawer.inert = true;
+        return;
+      }
+
+      const h = drawer.offsetHeight;
+      if (h <= 0) {
+        shell.dataset.drawerOpen = 'false';
+        handle.setAttribute('aria-expanded', 'false');
+        drawer.setAttribute('aria-hidden', 'true');
+        drawer.inert = true;
+        return;
+      }
+
+      shell.dataset.drawerClosing = 'true';
+      handle.setAttribute('aria-expanded', 'false');
+      drawer.inert = true;
+      cluster.style.transition = 'transform 320ms var(--ease-expo)';
+      cluster.style.transform = `translate3d(0, ${-h}px, 0)`;
+
+      mobileSlideTimer = window.setTimeout(() => {
+        clearMobileSlideInline();
+        shell.dataset.drawerOpen = 'false';
+        drawer.setAttribute('aria-hidden', 'true');
+      }, 330);
     }
 
     setDrawerOpenRef = setOpen;
 
     handle.addEventListener('click', () => {
-      const next = shell.dataset.drawerOpen !== 'true';
-      setOpen(next, next);
+      const isCurrentlyOpen =
+        shell.dataset.drawerOpen === 'true' && shell.dataset.drawerClosing !== 'true';
+      const next = !isCurrentlyOpen;
+      setOpen(next, next && !isMobile());
     });
 
     document.addEventListener('pointerdown', (e) => {
+      if (isMobile()) return;
       if (shell.dataset.drawerOpen !== 'true') return;
       const modal = document.getElementById('previewModal');
       if (modal && modal.dataset.open === 'true') return;
@@ -204,6 +277,10 @@
       if (e.target.closest && e.target.closest('#submitBtn, #exportQuickBtn')) return;
       setOpen(false, false);
     });
+
+    if (typeof mobileQuery.addEventListener === 'function') {
+      mobileQuery.addEventListener('change', clearMobileSlideInline);
+    }
 
     document.addEventListener('keydown', (e) => {
       const modal = document.getElementById('previewModal');
@@ -379,6 +456,22 @@
 
     openPreviewModalRef = openModal;
 
+    // On mobile, smoothly keep the active tab pill centered inside the horizontal .tabs-bar scroller.
+    const tabsBar = dialog.querySelector('.tabs-bar');
+    if (tabsBar) {
+      tabsBar.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!isMobile()) return;
+          const targetLeft =
+            btn.offsetLeft - Math.max(0, (tabsBar.clientWidth - btn.offsetWidth) / 2);
+          tabsBar.scrollTo({
+            left: Math.max(0, targetLeft),
+            behavior: isReduced() ? 'auto' : 'smooth'
+          });
+        });
+      });
+    }
+
     // Add full-name tooltips on truncated company cells whenever results table renders.
     if (resultsPanel) {
       const decorateCompanyTooltips = () => {
@@ -480,8 +573,12 @@
     const cluster = document.getElementById('drawerCluster');
     const handle = document.getElementById('metricsHandle');
     if (!cluster) return;
-    const isOpen = shell && shell.dataset.drawerOpen === 'true';
-    replayNudge(cluster, isOpen ? 'is-nudge-open' : 'is-nudge-peek');
+    const isOpen =
+      shell &&
+      shell.dataset.drawerOpen === 'true' &&
+      shell.dataset.drawerClosing !== 'true';
+    const closedNudgeClass = isMobile() ? 'is-nudge-peek-y' : 'is-nudge-peek';
+    replayNudge(cluster, isOpen ? 'is-nudge-open' : closedNudgeClass);
     if (handle) replayNudge(handle, 'is-nudge-handle');
   }
 
